@@ -3,13 +3,15 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import secrets
 import shutil
+import string
 from typing import Optional
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import or_
+from sqlalchemy import inspect, or_, text
 from sqlalchemy.orm import Session
 
 from app.config import BACKUP_DIR, DATA_DIR, SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS, UPLOAD_DIR
@@ -25,9 +27,11 @@ from app.models import (
     User,
 )
 from app.reports import build_excel_report, build_pdf_report
+from app.importer import parse_ded_file
 from app.schemas import (
     AlertConfigUpdate,
     CoordinationReviewRequest,
+    DedImportConfirmRequest,
     InterventionPlanCreate,
     InterventionPlanUpdate,
     LoginRequest,
@@ -37,13 +41,14 @@ from app.schemas import (
     StudentContestationRequest,
     StudentCreate,
     StudentUpdate,
+    TeacherAccessBatchRequest,
     UserCreate,
 )
 from app.scoring import (
-    NEGATIVE_SEVERITIES,
     OCCURRENCE_CATEGORIES,
     POSITIVE_RECOGNITIONS,
     classify_alert,
+    compute_severity_distribution,
     get_or_create_period_score,
     recalculate_student_period_score,
     validate_and_resolve_delta,
@@ -67,6 +72,12 @@ STATIC_DIR.mkdir(parents=True, exist_ok=True)
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    insp = inspect(engine)
+    if "alert_configs" in insp.get_table_names():
+        cols = {c["name"] for c in insp.get_columns("alert_configs")}
+        if "max_deduction_limit" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE alert_configs ADD COLUMN max_deduction_limit FLOAT DEFAULT 2.0 NOT NULL"))
     db = SessionLocal()
     try:
         seed_demo_data(db)
@@ -224,7 +235,7 @@ def get_meta(current_user: User = Depends(get_current_user), db: Session = Depen
         for u in db.query(User).filter(User.role.in_(["professor", "coordenacao"])).order_by(User.name).all()
     ]
     return {
-        "negative_severities": NEGATIVE_SEVERITIES,
+        "negative_severities": compute_severity_distribution(cfg.max_deduction_limit),
         "positive_recognitions": POSITIVE_RECOGNITIONS,
         "categories": OCCURRENCE_CATEGORIES,
         "periods": [
@@ -248,6 +259,7 @@ def get_meta(current_user: User = Depends(get_current_user), db: Session = Depen
             "intervencao_min": cfg.intervencao_min,
             "intervencao_max": cfg.intervencao_max,
             "coordenacao_below": cfg.coordenacao_below,
+            "max_deduction_limit": cfg.max_deduction_limit,
             "auto_deduct_absence_allowed": cfg.auto_deduct_absence_allowed,
         },
         "pedagogical_notice": (
@@ -300,12 +312,17 @@ def update_alert_config(
     db: Session = Depends(get_db),
 ):
     cfg = _alert_config(db)
+    if current_user.role != "admin" and round(payload.max_deduction_limit, 2) != round(cfg.max_deduction_limit, 2):
+        raise HTTPException(
+            status_code=403,
+            detail="Apenas o perfil Administrador pode alterar o valor máximo de desconto por ocorrência.",
+        )
     for k, v in payload.model_dump().items():
         setattr(cfg, k, v)
     cfg.updated_by_id = current_user.id
     log_audit(db, current_user, "UPDATE_ALERT_CONFIG", "alert_config", cfg.id, payload.model_dump())
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "negative_severities": compute_severity_distribution(cfg.max_deduction_limit)}
 
 
 # ---------------------------------------------------------------------------
@@ -403,6 +420,102 @@ def create_student(
     )
     db.commit()
     return {"id": st.id, "full_name": st.full_name, "registration": st.registration}
+
+
+@app.post("/api/students/import/preview")
+async def preview_ded_import(
+    file: UploadFile = File(...),
+    class_group: str = Form(""),
+    school_year: str = Form(""),
+    shift: str = Form("Manhã"),
+    current_user: User = Depends(require_roles("admin", "coordenacao", "professor")),
+    db: Session = Depends(get_db),
+):
+    content = await file.read()
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Arquivo excede o limite de 10 MB.")
+    try:
+        parsed = parse_ded_file(
+            filename=file.filename or "",
+            content=content,
+            default_class_group=class_group.strip(),
+            default_school_year=school_year.strip(),
+            default_shift=shift.strip() or "Manhã",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    existing_regs = {r[0] for r in db.query(Student.registration).all()}
+    for item in parsed:
+        item["already_exists"] = item["registration"] in existing_regs
+
+    return {
+        "filename": file.filename,
+        "total": len(parsed),
+        "new_count": sum(1 for x in parsed if not x["already_exists"]),
+        "existing_count": sum(1 for x in parsed if x["already_exists"]),
+        "students": parsed,
+    }
+
+
+@app.post("/api/students/import/confirm")
+def confirm_ded_import(
+    payload: DedImportConfirmRequest,
+    current_user: User = Depends(require_roles("admin", "coordenacao", "professor")),
+    db: Session = Depends(get_db),
+):
+    periods = db.query(AcademicPeriod).all()
+    created = 0
+    updated = 0
+    skipped = 0
+
+    for item in payload.students:
+        reg = item.registration.strip()
+        existing = db.query(Student).filter(Student.registration == reg).first()
+        if existing:
+            if not payload.update_existing:
+                skipped += 1
+                continue
+            existing.full_name = item.full_name.strip()
+            existing.class_group = item.class_group.strip()
+            existing.school_year = item.school_year.strip()
+            existing.shift = item.shift.strip()
+            existing.status = item.status
+            if item.guardian_name and item.guardian_name != "Responsável (DED+)":
+                existing.guardian_name = item.guardian_name.strip()
+            if item.guardian_contact:
+                existing.guardian_contact_enc = encrypt_sensitive(item.guardian_contact)
+            if item.institutional_email:
+                existing.institutional_email = item.institutional_email.strip()
+            updated += 1
+        else:
+            st = Student(
+                full_name=item.full_name.strip(),
+                registration=reg,
+                class_group=item.class_group.strip(),
+                school_year=item.school_year.strip(),
+                shift=item.shift.strip(),
+                guardian_name=item.guardian_name.strip(),
+                guardian_contact_enc=encrypt_sensitive(item.guardian_contact),
+                institutional_email=item.institutional_email.strip() if item.institutional_email else None,
+                status=item.status,
+            )
+            db.add(st)
+            db.flush()
+            for p in periods:
+                get_or_create_period_score(db, st.id, p.id)
+            created += 1
+
+    log_audit(
+        db,
+        current_user,
+        "IMPORT_STUDENTS_DED",
+        "student",
+        "batch",
+        {"created": created, "updated": updated, "skipped": skipped},
+    )
+    db.commit()
+    return {"ok": True, "created": created, "updated": updated, "skipped": skipped}
 
 
 @app.put("/api/students/{student_id}")
@@ -565,6 +678,7 @@ def create_occurrence(
             custom_delta=payload.points_delta,
             category=payload.category,
             auto_deduct_absence_allowed=cfg.auto_deduct_absence_allowed,
+            max_deduction_limit=cfg.max_deduction_limit,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -694,6 +808,7 @@ def update_occurrence(
                 custom_delta=payload.points_delta,
                 category=new_cat,
                 auto_deduct_absence_allowed=cfg.auto_deduct_absence_allowed,
+                max_deduction_limit=cfg.max_deduction_limit,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
@@ -751,6 +866,7 @@ def review_occurrence(
                 custom_delta=payload.new_points_delta,
                 category=occ.category,
                 auto_deduct_absence_allowed=cfg.auto_deduct_absence_allowed,
+                max_deduction_limit=cfg.max_deduction_limit,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
@@ -1225,6 +1341,67 @@ def create_user(
     log_audit(db, current_user, "CREATE_USER", "user", u.id, {"email": u.email, "role": u.role})
     db.commit()
     return {"id": u.id, "email": u.email, "role": u.role}
+
+
+def _generate_temp_password(length: int = 10) -> str:
+    alphabet = string.ascii_letters + string.digits
+    return "Prof@" + "".join(secrets.choice(alphabet) for _ in range(length - 5))
+
+
+@app.post("/api/users/teachers/generate", status_code=status.HTTP_201_CREATED)
+def generate_teacher_accesses(
+    payload: TeacherAccessBatchRequest,
+    current_user: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    """Recebe perfis de professores (ou coordenação) e gera automaticamente seus acessos."""
+    generated = []
+    skipped = []
+    for item in payload.teachers:
+        email = item.email.strip().lower()
+        role = item.role if item.role in ("professor", "coordenacao", "admin") else "professor"
+        if db.query(User).filter(User.email == email).first():
+            skipped.append({"name": item.name.strip(), "email": email, "reason": "E-mail já cadastrado"})
+            continue
+        raw_pass = item.password.strip() if item.password and len(item.password.strip()) >= 6 else _generate_temp_password()
+        u = User(
+            name=item.name.strip(),
+            email=email,
+            password_hash=hash_password(raw_pass),
+            role=role,
+            active=True,
+        )
+        db.add(u)
+        db.flush()
+        generated.append({"id": u.id, "name": u.name, "email": u.email, "role": u.role, "temporary_password": raw_pass})
+
+    log_audit(
+        db,
+        current_user,
+        "GENERATE_TEACHER_ACCESS",
+        "user",
+        "batch",
+        {"created": len(generated), "skipped": len(skipped)},
+    )
+    db.commit()
+    return {"created": generated, "skipped": skipped}
+
+
+@app.patch("/api/users/{user_id}/toggle-active")
+def toggle_user_active(
+    user_id: int,
+    current_user: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    u = db.query(User).filter(User.id == user_id).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="Usuário não encontrado.")
+    if u.id == current_user.id:
+        raise HTTPException(status_code=400, detail="Não é possível desativar o próprio usuário administrador.")
+    u.active = not u.active
+    log_audit(db, current_user, "TOGGLE_USER_ACTIVE", "user", u.id, {"active": u.active})
+    db.commit()
+    return {"ok": True, "active": u.active}
 
 
 @app.get("/api/audit")

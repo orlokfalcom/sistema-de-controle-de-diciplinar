@@ -94,6 +94,7 @@ class AlertConfigUpdate(BaseModel):
     intervencao_min: float = Field(..., ge=0, le=10)
     intervencao_max: float = Field(..., ge=0, le=10)
     coordenacao_below: float = Field(..., ge=0, le=10)
+    max_deduction_limit: float = Field(2.0, gt=0, le=10)
     auto_deduct_absence_allowed: bool = False
 
 
@@ -110,3 +111,20 @@ class UserCreate(BaseModel):
     password: str = Field(..., min_length=6, max_length=100)
     role: str
     student_id: Optional[int] = None
+
+
+class DedImportConfirmRequest(BaseModel):
+    students: list[StudentCreate]
+    update_existing: bool = True
+
+
+class TeacherProfileInput(BaseModel):
+    name: str = Field(..., min_length=3, max_length=150)
+    email: str = Field(..., min_length=5, max_length=180)
+    password: Optional[str] = None
+    role: str = "professor"
+
+
+class TeacherAccessBatchRequest(BaseModel):
+    teachers: list[TeacherProfileInput]
+

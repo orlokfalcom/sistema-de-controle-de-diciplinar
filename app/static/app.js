@@ -501,7 +501,10 @@ async function renderStudentsPage() {
     <div class="card">
       <div class="card-header">
         <h3 class="card-title">Estudantes Cadastrados</h3>
-        <button id="btn-new-student" class="btn btn-primary btn-sm">+ Cadastrar Estudante</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="btn-import-ded" class="btn btn-outline btn-sm">📥 Importar Lista DED+</button>
+          <button id="btn-new-student" class="btn btn-primary btn-sm">+ Cadastrar Estudante</button>
+        </div>
       </div>
       <div class="filters-bar">
         <div>
@@ -549,7 +552,99 @@ async function renderStudentsPage() {
   $("#st-search").addEventListener("input", load);
   $("#st-turma").addEventListener("change", load);
   $("#btn-new-student").addEventListener("click", openNewStudentModal);
+  $("#btn-import-ded").addEventListener("click", openDedImportModal);
   await load();
+}
+
+function openDedImportModal() {
+  let previewData = null;
+  openModal(
+    "Importar Lista de Turma do DED+",
+    `
+      <p style="margin-top:0;font-size:13px;color:var(--muted);">
+        Envie a lista de turma exportada do <strong>DED+</strong> nos formatos <strong>Excel (.xlsx)</strong>, <strong>CSV (.csv)</strong> ou <strong>PDF (.pdf)</strong>.
+      </p>
+      <label>Arquivo DED+ (.xlsx, .csv ou .pdf)</label>
+      <input id="ded-file" type="file" accept=".xlsx,.csv,.pdf" required />
+      <div class="grid-2">
+        <div><label>Turma padrão (se não constar no arquivo)</label><input id="ded-turma" placeholder="Ex: 8º Ano A" /></div>
+        <div><label>Ano Escolar padrão</label><input id="ded-year" placeholder="Ex: 8º Ano" /></div>
+      </div>
+      <div class="grid-2">
+        <div>
+          <label>Turno padrão</label>
+          <select id="ded-shift"><option>Manhã</option><option>Tarde</option><option>Noite</option><option>Integral</option></select>
+        </div>
+        <div style="display:flex;align-items:end;padding-bottom:6px;">
+          <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;">
+            <input id="ded-update" type="checkbox" checked style="width:auto;" /> Atualizar matrículas existentes
+          </label>
+        </div>
+      </div>
+      <div id="ded-preview-box" style="margin-top:12px;"></div>
+    `,
+    `
+      <button class="btn btn-outline" onclick="closeModal()">Cancelar</button>
+      <button id="ded-preview-btn" class="btn btn-primary">Pré-visualizar Lista</button>
+      <button id="ded-confirm-btn" class="btn btn-success hidden">Confirmar Importação</button>
+    `
+  );
+
+  $("#ded-preview-btn").addEventListener("click", async () => {
+    const f = $("#ded-file").files[0];
+    if (!f) { alert("Selecione um arquivo .xlsx, .csv ou .pdf do DED+."); return; }
+    const fd = new FormData();
+    fd.append("file", f);
+    fd.append("class_group", $("#ded-turma").value);
+    fd.append("school_year", $("#ded-year").value);
+    fd.append("shift", $("#ded-shift").value);
+    try {
+      previewData = await api("/api/students/import/preview", { method: "POST", body: fd });
+      $("#ded-preview-box").innerHTML = `
+        <div class="alert-box info">
+          <strong>${previewData.total}</strong> estudante(s) identificado(s):
+          <strong>${previewData.new_count}</strong> novo(s), <strong>${previewData.existing_count}</strong> já cadastrado(s).
+        </div>
+        <div class="table-wrap" style="max-height:220px;overflow-y:auto;">
+          <table>
+            <thead><tr><th>Matrícula</th><th>Nome</th><th>Turma</th><th>Situação</th></tr></thead>
+            <tbody>
+              ${previewData.students.slice(0, 50).map((s) => `
+                <tr>
+                  <td>${s.registration}</td>
+                  <td>${s.full_name} ${s.already_exists ? '<span class="badge badge-warning">Existente</span>' : '<span class="badge badge-success">Novo</span>'}</td>
+                  <td>${s.class_group}</td>
+                  <td>${s.status}</td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      `;
+      $("#ded-confirm-btn").classList.remove("hidden");
+    } catch (err) {
+      $("#ded-preview-box").innerHTML = `<div class="alert-box danger">${err.message}</div>`;
+    }
+  });
+
+  $("#ded-confirm-btn").addEventListener("click", async () => {
+    if (!previewData || !previewData.students.length) return;
+    try {
+      const res = await api("/api/students/import/confirm", {
+        method: "POST",
+        body: JSON.stringify({
+          students: previewData.students,
+          update_existing: $("#ded-update").checked,
+        }),
+      });
+      closeModal();
+      showToast(`Importação DED+ concluída: ${res.created} criado(s), ${res.updated} atualizado(s), ${res.skipped} ignorado(s).`);
+      state.meta = await api("/api/meta");
+      renderStudentsPage();
+    } catch (err) {
+      alert(err.message);
+    }
+  });
 }
 
 function openNewStudentModal() {

@@ -5,28 +5,47 @@ from sqlalchemy.orm import Session
 from app.config import INITIAL_SCORE, MAX_DEDUCTION_PER_OCCURRENCE, MAX_SCORE, MIN_SCORE
 from app.models import AlertConfig, Occurrence, StudentPeriodScore
 
-NEGATIVE_SEVERITIES = {
+NEGATIVE_SEVERITY_WEIGHTS = {
     "Leve": {
-        "delta": -0.25,
+        "weight": 0.125,
         "examples": "Conversas excessivas, distração, atraso pontual na atividade",
     },
     "Moderada": {
-        "delta": -0.50,
+        "weight": 0.25,
         "examples": "Não realização recorrente de atividades, interrupções constantes",
     },
     "Grave": {
-        "delta": -1.00,
+        "weight": 0.50,
         "examples": "Desrespeito, desobediência recorrente, comportamento inadequado",
     },
     "Muito grave": {
-        "delta": -1.50,
+        "weight": 0.75,
         "examples": "Agressões verbais, intimidação, desrespeito grave",
     },
     "Gravíssima": {
-        "delta": -2.00,
+        "weight": 1.00,
         "examples": "Agressão física ou ocorrência excepcional de extrema gravidade",
     },
 }
+
+
+def compute_severity_distribution(max_deduction: float = MAX_DEDUCTION_PER_OCCURRENCE) -> dict:
+    """Gera automaticamente a distribuição dos valores de gravidade até o teto máximo definido."""
+    cap = round(max(0.25, min(MAX_SCORE, float(max_deduction))), 2)
+    dist = {}
+    for name, info in NEGATIVE_SEVERITY_WEIGHTS.items():
+        val = round(cap * info["weight"], 2)
+        if val < 0.05:
+            val = 0.05
+        dist[name] = {
+            "delta": -val,
+            "examples": info["examples"],
+            "weight": info["weight"],
+        }
+    return dist
+
+
+NEGATIVE_SEVERITIES = compute_severity_distribution(MAX_DEDUCTION_PER_OCCURRENCE)
 
 POSITIVE_RECOGNITIONS = {
     "Participação exemplar": 0.25,
@@ -55,8 +74,9 @@ def validate_and_resolve_delta(
     custom_delta: Optional[float] = None,
     category: str = "",
     auto_deduct_absence_allowed: bool = False,
+    max_deduction_limit: float = MAX_DEDUCTION_PER_OCCURRENCE,
 ) -> float:
-    """Valida tipo, gravidade, justificativa de faltas e limite máximo de 2 pontos."""
+    """Valida tipo, gravidade, justificativa de faltas e limite máximo configurado pelo administrador."""
     if kind not in ("negativa", "positiva"):
         raise ValueError("Tipo de ocorrência deve ser 'negativa' ou 'positiva'.")
 
@@ -68,16 +88,17 @@ def validate_and_resolve_delta(
                 "Descontos por faltas ou atrasos não são permitidos sem critério escolar previamente configurado."
             )
 
-        if severity not in NEGATIVE_SEVERITIES:
+        severities_map = compute_severity_distribution(max_deduction_limit)
+        if severity not in severities_map:
             raise ValueError(f"Gravidade inválida: {severity}.")
 
-        default_delta = NEGATIVE_SEVERITIES[severity]["delta"]
+        default_delta = severities_map[severity]["delta"]
         delta = default_delta if custom_delta is None else float(custom_delta)
         if delta >= 0:
             delta = -abs(delta)
-        if abs(delta) > MAX_DEDUCTION_PER_OCCURRENCE:
+        if abs(delta) > round(max_deduction_limit, 2):
             raise ValueError(
-                f"Nenhuma marcação negativa pode retirar mais de {MAX_DEDUCTION_PER_OCCURRENCE:.2f} pontos."
+                f"Nenhuma marcação negativa pode retirar mais de {max_deduction_limit:.2f} pontos."
             )
         if delta == 0:
             raise ValueError("O desconto deve ser maior que zero.")

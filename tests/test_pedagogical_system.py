@@ -191,6 +191,70 @@ class TestPedagogicalSystem(unittest.TestCase):
         self.assertEqual(xlsx.status_code, 200)
         self.assertTrue(xlsx.content.startswith(b"PK"))
 
+    def test_05_ded_plus_import_csv_xlsx_and_pdf(self):
+        from io import BytesIO
+        from openpyxl import Workbook
+        import fitz
+
+        self._login("coordenacao@escola.edu.br", "Coord@2026")
+
+        # 1) CSV estilo DED+ (separado por ponto e vírgula, com cabeçalho de turma)
+        csv_content = (
+            "DIÁRIO ESCOLAR DIGITAL - DED+\n"
+            "Turma: 8º Ano C\n"
+            "Matrícula;Nome do Aluno;Responsável;Situação\n"
+            "DED801;Alice Nogueira Mendes;Patrícia Nogueira;Ativo\n"
+            "DED802;Bruno Henrique Dias;Carlos Dias;Matriculado\n"
+        ).encode("utf-8")
+
+        prev_csv = self.client.post(
+            "/api/students/import/preview",
+            files={"file": ("turma_8c.csv", csv_content, "text/csv")},
+            data={"class_group": "", "school_year": "8º Ano", "shift": "Manhã"},
+        )
+        self.assertEqual(prev_csv.status_code, 200, prev_csv.text)
+        data_csv = prev_csv.json()
+        self.assertEqual(data_csv["total"], 2)
+        self.assertEqual(data_csv["students"][0]["class_group"], "8º Ano C")
+
+        conf = self.client.post(
+            "/api/students/import/confirm",
+            json={"students": data_csv["students"], "update_existing": True},
+        )
+        self.assertEqual(conf.status_code, 200, conf.text)
+        self.assertEqual(conf.json()["created"], 2)
+
+        # Verifica pontuação inicial 10.00 para estudante importado
+        alice = self.client.get("/api/students?q=DED801").json()[0]
+        self.assertEqual(alice["current_score"], 10.0)
+
+        # 2) XLSX estilo DED+
+        wb = Workbook()
+        ws = wb.active
+        ws.append(["Código", "Estudante", "Turma", "Turno", "Situação"])
+        ws.append(["DED803", "Camila Duarte Souza", "8º Ano C", "Tarde", "Ativo"])
+        buf = BytesIO()
+        wb.save(buf)
+        prev_xlsx = self.client.post(
+            "/api/students/import/preview",
+            files={"file": ("lista_ded.xlsx", buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        )
+        self.assertEqual(prev_xlsx.status_code, 200, prev_xlsx.text)
+        self.assertEqual(prev_xlsx.json()["total"], 1)
+
+        # 3) PDF estilo DED+
+        pdf_doc = fitz.open()
+        page = pdf_doc.new_page()
+        page.insert_text((50, 50), "Diário Escolar Digital - DED+\nTurma: 7º Ano A\n01 700123 Daniela Moraes Costa Ativo\n02 700124 Eduardo Lima Silva Ativo")
+        pdf_bytes = pdf_doc.tobytes()
+        prev_pdf = self.client.post(
+            "/api/students/import/preview",
+            files={"file": ("lista_ded.pdf", pdf_bytes, "application/pdf")},
+        )
+        self.assertEqual(prev_pdf.status_code, 200, prev_pdf.text)
+        self.assertEqual(prev_pdf.json()["total"], 2)
+        self.assertEqual(prev_pdf.json()["students"][0]["class_group"], "7º Ano A")
+
 
 if __name__ == "__main__":
     unittest.main()
