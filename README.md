@@ -25,6 +25,7 @@ Plataforma web responsiva para acompanhamento pedagógico e socioemocional de es
 
 | Perfil | E-mail | Senha |
 |---|---|---|
+| Acesso de Teste (Completo) | `teste@escola.edu.br` | `Teste@2026` |
 | Administrador | `admin@escola.edu.br` | `Admin@2026` |
 | Coordenação | `coordenacao@escola.edu.br` | `Coord@2026` |
 | Professor (Ana) | `ana.silva@escola.edu.br` | `Prof@2026` |

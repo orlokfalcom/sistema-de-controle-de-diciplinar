@@ -55,6 +55,12 @@ def seed_demo_data(db: Session) -> None:
         password_hash=hash_password("Admin@2026"),
         role="admin",
     )
+    teste_user = User(
+        name="Usuário de Teste (Acesso Completo)",
+        email="teste@escola.edu.br",
+        password_hash=hash_password("Teste@2026"),
+        role="admin",
+    )
     coord = User(
         name="Profa. Beatriz Mendes (Coordenação)",
         email="coordenacao@escola.edu.br",
@@ -73,7 +79,7 @@ def seed_demo_data(db: Session) -> None:
         password_hash=hash_password("Prof@2026"),
         role="professor",
     )
-    db.add_all([admin, coord, prof_ana, prof_carlos])
+    db.add_all([admin, teste_user, coord, prof_ana, prof_carlos])
     db.flush()
 
     # 4. Estudantes

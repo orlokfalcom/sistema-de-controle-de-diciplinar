@@ -83,6 +83,7 @@
       },
       users: [
         { id: 1, name: "Administrador Escolar", email: "admin@escola.edu.br", password: "Admin@2026", role: "admin", active: true, student_id: null },
+        { id: 7, name: "Usuário de Teste (Acesso Completo)", email: "teste@escola.edu.br", password: "Teste@2026", role: "admin", active: true, student_id: null },
         { id: 2, name: "Profa. Beatriz Mendes (Coordenação)", email: "coordenacao@escola.edu.br", password: "Coord@2026", role: "coordenacao", active: true, student_id: null },
         { id: 3, name: "Profa. Ana Silva", email: "ana.silva@escola.edu.br", password: "Prof@2026", role: "professor", active: true, student_id: null },
         { id: 4, name: "Prof. Carlos Lima", email: "carlos.lima@escola.edu.br", password: "Prof@2026", role: "professor", active: true, student_id: null },
@@ -134,7 +135,14 @@
   function loadDb() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) return JSON.parse(raw);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (!parsed.users.some((u) => u.email === "teste@escola.edu.br")) {
+          parsed.users.push({ id: ++parsed.nextId, name: "Usuário de Teste (Acesso Completo)", email: "teste@escola.edu.br", password: "Teste@2026", role: "admin", active: true, student_id: null });
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
+        }
+        return parsed;
+      }
     } catch {}
     const db = seedDb();
     localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
