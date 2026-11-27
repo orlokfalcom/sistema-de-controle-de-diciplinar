@@ -37,6 +37,13 @@ O diretório `docs/` contém a versão web 100% estática e integrada (com persi
 - `.github/workflows/pages.yml` para deploy automático no push para `main`.
 - `docs/.nojekyll` e caminhos relativos para funcionar em repositórios de projeto (`https://<usuario>.github.io/<repositorio>/`).
 
+## Versão Android (Aplicativo PWA + APK Nativo)
+
+1. **Instalação direta no Android (PWA offline):**
+   - Ao abrir a versão publicada no GitHub Pages pelo Chrome no Android, o aplicativo exibe o botão **📲 Instalar App Android** (ou via menu *Adicionar à tela inicial*), funcionando em tela cheia (`standalone`), com ícone próprio e cache offline (`docs/sw.js` e `docs/manifest.webmanifest`).
+2. **APK Nativo Android (Capacitor):**
+   - O projeto já possui `capacitor.config.json`, `package.json` e o workflow `.github/workflows/android-apk.yml`, que gera automaticamente o arquivo `app-debug.apk` como artefato na aba **Actions** do GitHub.
+
 ## Testes Automatizados
 
 ```bash

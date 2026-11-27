@@ -1,0 +1,10 @@
+{
+  "appId": "br.edu.escola.pedagogico",
+  "appName": "Controle Pedagógico",
+  "webDir": "docs",
+  "bundledWebRuntime": false,
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#1e3a5f"
+  }
+}

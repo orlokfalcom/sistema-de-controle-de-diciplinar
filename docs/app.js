@@ -65,9 +65,32 @@ function alertBadge(alert) {
 }
 
 // ---------------------------------------------------------------------------
-// Inicialização e Login
+// Registro PWA / App Android e Inicialização
 // ---------------------------------------------------------------------------
+let deferredInstallPrompt = null;
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  });
+}
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  const btn = document.getElementById("install-android-btn");
+  if (btn) btn.classList.remove("hidden");
+});
+
 document.addEventListener("DOMContentLoaded", async () => {
+  const installBtn = document.getElementById("install-android-btn");
+  if (installBtn) {
+    installBtn.addEventListener("click", async () => {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      await deferredInstallPrompt.userChoice;
+      deferredInstallPrompt = null;
+      installBtn.classList.add("hidden");
+    });
+  }
   $("#modal-close").addEventListener("click", closeModal);
   $("#menu-toggle").addEventListener("click", () => $("#sidebar").classList.toggle("open"));
 
