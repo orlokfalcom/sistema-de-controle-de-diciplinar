@@ -1047,12 +1047,33 @@ async function renderReportsPage() {
 }
 
 async function renderAuditAndAdminPage() {
-  const logs = await api("/api/audit?limit=50");
+  const isAdmin = state.user.role === "admin";
+  const [logs, users] = await Promise.all([
+    api("/api/audit?limit=50"),
+    isAdmin ? api("/api/users") : Promise.resolve([]),
+  ]);
   const cfg = state.meta.alert_config;
+  const maxLimit = cfg.max_deduction_limit ?? 2.0;
+
   $("#main-content").innerHTML = `
     <div class="grid-2">
       <div class="card">
-        <div class="card-header"><h3 class="card-title">Configuração de Alertas Preventivos</h3></div>
+        <div class="card-header"><h3 class="card-title">Teto Máximo de Abatimento e Distribuição das Gravidades</h3></div>
+        <p style="font-size:13px;color:var(--muted);margin-top:0;">
+          O administrador define o valor máximo de nota abatida por ocorrência e o sistema distribui automaticamente os 5 níveis de gravidade.
+        </p>
+        <label>Valor máximo abatido por ocorrência (teto)</label>
+        <input id="cfg-max-deduct" type="number" step="0.25" min="0.25" max="10" value="${maxLimit}" ${isAdmin ? "" : "disabled"} />
+        <div class="table-wrap" style="margin-top:12px;">
+          <table>
+            <thead><tr><th>Gravidade</th><th>Proporção</th><th>Desconto Gerado</th></tr></thead>
+            <tbody id="sev-dist-preview"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><h3 class="card-title">Limites de Alertas Preventivos e Backup</h3></div>
         <div class="grid-2">
           <div><label>Preventiva (mín)</label><input id="cfg-pmin" type="number" step="0.1" value="${cfg.preventiva_min}" /></div>
           <div><label>Preventiva (máx)</label><input id="cfg-pmax" type="number" step="0.1" value="${cfg.preventiva_max}" /></div>
@@ -1063,15 +1084,53 @@ async function renderAuditAndAdminPage() {
         </div>
         <label>Encaminhamento Coordenação (abaixo de)</label>
         <input id="cfg-cbelow" type="number" step="0.1" value="${cfg.coordenacao_below}" />
-        <button id="save-cfg" class="btn btn-primary">Salvar Limites</button>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;">
+          <button id="save-cfg" class="btn btn-primary" style="margin-top:0;">Salvar Configurações</button>
+          ${isAdmin ? `<button id="run-backup" class="btn btn-success">Gerar Backup Agora</button>` : ""}
+        </div>
+      </div>
+    </div>
+
+    ${isAdmin ? `
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header"><h3 class="card-title">Gerar Acessos para Professores</h3></div>
+        <p style="font-size:13px;color:var(--muted);margin-top:0;">
+          Informe um ou mais perfis no formato <strong>Nome;E-mail</strong> (um por linha). O sistema gera automaticamente as credenciais de acesso.
+        </p>
+        <label>Lista de Professores (Nome;E-mail)</label>
+        <textarea id="batch-teachers" rows="4" placeholder="Profa. Maria Clara;maria.clara@escola.edu.br&#10;Prof. João Pedro;joao.pedro@escola.edu.br"></textarea>
+        <label>Perfil atribuído</label>
+        <select id="batch-role">
+          <option value="professor">Professor</option>
+          <option value="coordenacao">Coordenação</option>
+          <option value="admin">Administrador</option>
+        </select>
+        <button id="btn-gen-teachers" class="btn btn-primary">Gerar Acessos Automaticamente</button>
+        <div id="generated-creds-box" style="margin-top:12px;"></div>
       </div>
 
       <div class="card">
-        <div class="card-header"><h3 class="card-title">Backup e Segurança (LGPD)</h3></div>
-        <p>Os contatos dos responsáveis são armazenados com criptografia autenticada e todas as ações geram trilha imutável.</p>
-        ${state.user.role === "admin" ? `<button id="run-backup" class="btn btn-success">Gerar Backup Agora</button>` : `<p><small>Somente o perfil Administrador pode disparar backups manuais.</small></p>`}
+        <div class="card-header"><h3 class="card-title">Usuários Cadastrados (${users.length})</h3></div>
+        <div class="table-wrap" style="max-height:320px;overflow-y:auto;">
+          <table>
+            <thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Status</th><th></th></tr></thead>
+            <tbody>
+              ${users.map((u) => `
+                <tr>
+                  <td><strong>${u.name}</strong></td>
+                  <td><small>${u.email}</small></td>
+                  <td><span class="badge badge-muted">${u.role}</span></td>
+                  <td><span class="badge ${u.active ? "badge-success" : "badge-danger"}">${u.active ? "Ativo" : "Inativo"}</span></td>
+                  <td>${u.id !== state.user.id ? `<button class="btn btn-outline btn-sm" onclick="toggleUserActive(${u.id})">${u.active ? "Desativar" : "Ativar"}</button>` : ""}</td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
+    ` : ""}
 
     <div class="card">
       <div class="card-header"><h3 class="card-title">Trilha Imutável de Auditoria (últimos 50 eventos)</h3></div>
@@ -1095,23 +1154,87 @@ async function renderAuditAndAdminPage() {
     </div>
   `;
 
+  const renderDistPreview = () => {
+    const cap = Math.max(0.25, Math.min(10, Number($("#cfg-max-deduct").value) || 2.0));
+    const weights = [
+      ["Leve", 0.125],
+      ["Moderada", 0.25],
+      ["Grave", 0.50],
+      ["Muito grave", 0.75],
+      ["Gravíssima", 1.00],
+    ];
+    $("#sev-dist-preview").innerHTML = weights.map(([label, w]) => {
+      const val = Math.max(0.05, Number((cap * w).toFixed(2)));
+      return `<tr><td><strong>${label}</strong></td><td>${Math.round(w * 100)}% do teto</td><td><strong style="color:var(--danger);">-${val.toFixed(2)}</strong></td></tr>`;
+    }).join("");
+  };
+  $("#cfg-max-deduct").addEventListener("input", renderDistPreview);
+  renderDistPreview();
+
   $("#save-cfg").addEventListener("click", async () => {
-    await api("/api/alerts/config", {
-      method: "PUT",
-      body: JSON.stringify({
-        preventiva_min: Number($("#cfg-pmin").value),
-        preventiva_max: Number($("#cfg-pmax").value),
-        acompanhamento_min: Number($("#cfg-amin").value),
-        acompanhamento_max: Number($("#cfg-amax").value),
-        intervencao_min: Number($("#cfg-imin").value),
-        intervencao_max: Number($("#cfg-imax").value),
-        coordenacao_below: Number($("#cfg-cbelow").value),
-        auto_deduct_absence_allowed: false,
-      }),
-    });
-    state.meta = await api("/api/meta");
-    showToast("Configuração de alertas atualizada!");
+    try {
+      await api("/api/alerts/config", {
+        method: "PUT",
+        body: JSON.stringify({
+          preventiva_min: Number($("#cfg-pmin").value),
+          preventiva_max: Number($("#cfg-pmax").value),
+          acompanhamento_min: Number($("#cfg-amin").value),
+          acompanhamento_max: Number($("#cfg-amax").value),
+          intervencao_min: Number($("#cfg-imin").value),
+          intervencao_max: Number($("#cfg-imax").value),
+          coordenacao_below: Number($("#cfg-cbelow").value),
+          max_deduction_limit: Number($("#cfg-max-deduct").value),
+          auto_deduct_absence_allowed: false,
+        }),
+      });
+      state.meta = await api("/api/meta");
+      showToast("Configurações e distribuição de gravidades atualizadas!");
+    } catch (err) {
+      alert(err.message);
+    }
   });
+
+  if (isAdmin && $("#btn-gen-teachers")) {
+    $("#btn-gen-teachers").addEventListener("click", async () => {
+      const lines = $("#batch-teachers").value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const role = $("#batch-role").value;
+      const teachers = [];
+      for (const line of lines) {
+        const parts = line.split(/[;,]/).map((p) => p.trim());
+        if (parts.length >= 2) {
+          teachers.push({ name: parts[0], email: parts[1], role });
+        }
+      }
+      if (!teachers.length) {
+        alert("Informe ao menos um perfil no formato: Nome;E-mail");
+        return;
+      }
+      try {
+        const res = await api("/api/users/teachers/generate", {
+          method: "POST",
+          body: JSON.stringify({ teachers }),
+        });
+        $("#generated-creds-box").innerHTML = `
+          <div class="alert-box info">
+            <strong>${res.created.length} acesso(s) gerado(s)</strong>${res.skipped.length ? `, ${res.skipped.length} ignorado(s)` : ""}.
+          </div>
+          ${res.created.length ? `
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Nome</th><th>E-mail</th><th>Senha Temporária</th></tr></thead>
+                <tbody>
+                  ${res.created.map((c) => `<tr><td>${c.name}</td><td>${c.email}</td><td><code>${c.temporary_password}</code></td></tr>`).join("")}
+                </tbody>
+              </table>
+            </div>
+          ` : ""}
+        `;
+        showToast("Acessos gerados com sucesso!");
+      } catch (err) {
+        alert(err.message);
+      }
+    });
+  }
 
   if ($("#run-backup")) {
     $("#run-backup").addEventListener("click", async () => {
@@ -1121,3 +1244,9 @@ async function renderAuditAndAdminPage() {
     });
   }
 }
+
+window.toggleUserActive = async (id) => {
+  await api(`/api/users/${id}/toggle-active`, { method: "PATCH" });
+  showToast("Status do usuário atualizado.");
+  renderAuditAndAdminPage();
+};

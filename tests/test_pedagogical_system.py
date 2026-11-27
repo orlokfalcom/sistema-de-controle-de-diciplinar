@@ -255,6 +255,94 @@ class TestPedagogicalSystem(unittest.TestCase):
         self.assertEqual(prev_pdf.json()["total"], 2)
         self.assertEqual(prev_pdf.json()["students"][0]["class_group"], "7º Ano A")
 
+    def test_06_admin_teacher_access_generation_and_dynamic_severity_cap(self):
+        # 1) Admin gera acessos de novos professores automaticamente
+        self._login("admin@escola.edu.br", "Admin@2026")
+        gen = self.client.post(
+            "/api/users/teachers/generate",
+            json={
+                "teachers": [
+                    {"name": "Prof. Roberto Alves", "email": "roberto.alves@escola.edu.br"},
+                    {"name": "Profa. Julia Costa", "email": "julia.costa@escola.edu.br"},
+                ]
+            },
+        )
+        self.assertEqual(gen.status_code, 201, gen.text)
+        created = gen.json()["created"]
+        self.assertEqual(len(created), 2)
+        roberto_pass = created[0]["temporary_password"]
+        self.assertTrue(len(roberto_pass) >= 6)
+
+        # 2) Admin define teto máximo de abatimento = 4.00 -> distribuição automática proporcional
+        cfg_res = self.client.put(
+            "/api/alerts/config",
+            json={
+                "preventiva_min": 8.0,
+                "preventiva_max": 9.0,
+                "acompanhamento_min": 6.0,
+                "acompanhamento_max": 7.99,
+                "intervencao_min": 4.0,
+                "intervencao_max": 5.99,
+                "coordenacao_below": 4.0,
+                "max_deduction_limit": 4.0,
+                "auto_deduct_absence_allowed": False,
+            },
+        )
+        self.assertEqual(cfg_res.status_code, 200, cfg_res.text)
+        sevs = cfg_res.json()["negative_severities"]
+        self.assertEqual(sevs["Leve"]["delta"], -0.50)
+        self.assertEqual(sevs["Moderada"]["delta"], -1.00)
+        self.assertEqual(sevs["Grave"]["delta"], -2.00)
+        self.assertEqual(sevs["Muito grave"]["delta"], -3.00)
+        self.assertEqual(sevs["Gravíssima"]["delta"], -4.00)
+
+        # 3) Novo professor faz login com a senha gerada e lança ocorrência "Moderada" (-1.00)
+        self._login("roberto.alves@escola.edu.br", roberto_pass)
+        st = self.client.get("/api/students?q=2026006").json()[0]
+        occ = self.client.post(
+            "/api/occurrences",
+            json={
+                "student_id": st["id"],
+                "kind": "negativa",
+                "category": "Comportamento em sala",
+                "severity": "Moderada",
+                "description": "Lançamento com distribuição automática para teto 4.00.",
+            },
+        )
+        self.assertEqual(occ.status_code, 201, occ.text)
+        self.assertEqual(occ.json()["points_delta"], -1.00)
+
+        # Tentativa acima do teto configurado (-4.50) deve ser bloqueada
+        over = self.client.post(
+            "/api/occurrences",
+            json={
+                "student_id": st["id"],
+                "kind": "negativa",
+                "category": "Normas escolares",
+                "severity": "Gravíssima",
+                "points_delta": -4.50,
+                "description": "Tentativa acima do teto definido pelo administrador.",
+            },
+        )
+        self.assertEqual(over.status_code, 400)
+
+        # Restaura teto padrão 2.00
+        self._login("admin@escola.edu.br", "Admin@2026")
+        self.client.put(
+            "/api/alerts/config",
+            json={
+                "preventiva_min": 8.0,
+                "preventiva_max": 9.0,
+                "acompanhamento_min": 6.0,
+                "acompanhamento_max": 7.99,
+                "intervencao_min": 4.0,
+                "intervencao_max": 5.99,
+                "coordenacao_below": 4.0,
+                "max_deduction_limit": 2.0,
+                "auto_deduct_absence_allowed": False,
+            },
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
