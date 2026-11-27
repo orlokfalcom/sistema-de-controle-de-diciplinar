@@ -31,6 +31,12 @@ Plataforma web responsiva para acompanhamento pedagógico e socioemocional de es
 | Professor (Carlos) | `carlos.lima@escola.edu.br` | `Prof@2026` |
 | Estudante (Lucas) | `lucas.souza@aluno.escola.edu.br` | `Aluno@2026` |
 
+## Publicação no GitHub Pages (Versão Web Estática)
+
+O diretório `docs/` contém a versão web 100% estática e integrada (com persistência em `localStorage`, gráficos Chart.js, importação DED+ em `.csv`/`.xlsx`, geração de acessos e exportação em PDF/Excel), já configurada com:
+- `.github/workflows/pages.yml` para deploy automático no push para `main`.
+- `docs/.nojekyll` e caminhos relativos para funcionar em repositórios de projeto (`https://<usuario>.github.io/<repositorio>/`).
+
 ## Testes Automatizados
 
 ```bash
