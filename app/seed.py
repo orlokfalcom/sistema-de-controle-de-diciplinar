@@ -15,8 +15,18 @@ from app.security import encrypt_sensitive, hash_password, log_audit
 
 
 def seed_demo_data(db: Session) -> None:
-    """Popula o banco de dados apenas se estiver vazio."""
+    """Popula o banco de dados apenas se estiver vazio e garante usuário de teste."""
     if db.query(User).first() is not None:
+        if not db.query(User).filter(User.email == "teste@escola.edu.br").first():
+            db.add(
+                User(
+                    name="Usuário de Teste (Acesso Completo)",
+                    email="teste@escola.edu.br",
+                    password_hash=hash_password("Teste@2026"),
+                    role="admin",
+                )
+            )
+            db.commit()
         return
 
     # 1. Períodos avaliativos

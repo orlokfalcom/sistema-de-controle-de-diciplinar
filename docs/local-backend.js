@@ -632,7 +632,10 @@
         return { ok: true, active: u.active };
       }
 
-      if (path === "/api/audit") return db.audit_logs.slice(0, 50);
+      if (path === "/api/audit") {
+        if (!["admin", "coordenacao"].includes(user.role)) throw new Error("Permissão negada.");
+        return db.audit_logs.slice(0, 50);
+      }
       if (path === "/api/backup" && method === "POST") {
         const blob = new Blob([JSON.stringify(db, null, 2)], { type: "application/json" });
         const a = document.createElement("a");
@@ -674,7 +677,9 @@
         return { id: ++db.nextId, new_score: db.dimension_scores[key] };
       }
       if (path === "/api/pide" && method === "GET") {
-        return db.pide_plans.map((p) => {
+        let list = db.pide_plans;
+        if (user.role === "estudante") list = list.filter((p) => p.student_id === user.student_id);
+        return list.map((p) => {
           const st = db.students.find((s) => s.id === p.student_id);
           return { ...p, student_name: st ? st.full_name : "-", class_group: st ? st.class_group : "-" };
         });
@@ -685,7 +690,10 @@
         saveDb(db);
         return p;
       }
-      if (path === "/api/mediations" && method === "GET") return db.mediations;
+      if (path === "/api/mediations" && method === "GET") {
+        if (user.role === "estudante") throw new Error("Acesso restrito.");
+        return db.mediations;
+      }
       if (path === "/api/mediations" && method === "POST") {
         const m = { id: ++db.nextId, step: "registro", status: body.safety_risk_flag ? "protocolo_protecao" : "em_andamento", ...body };
         db.mediations.unshift(m);
@@ -693,7 +701,9 @@
         return m;
       }
       if (path === "/api/recovery" && method === "GET") {
-        return db.recoveries.map((r) => {
+        let list = db.recoveries;
+        if (user.role === "estudante") list = list.filter((r) => r.student_id === user.student_id);
+        return list.map((r) => {
           const st = db.students.find((s) => s.id === r.student_id);
           return { ...r, student_name: st ? st.full_name : "-" };
         });

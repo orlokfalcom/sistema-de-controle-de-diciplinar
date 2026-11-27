@@ -530,7 +530,8 @@ async function renderOccurrenceForm() {
     const kind = $("#occ-kind").value;
     const delta = Number($("#occ-points").value);
     const currentScore = Number(stOpt.dataset.score);
-    const projected = Math.max(0, Math.min(10, currentScore + delta));
+    const maxTotal = state.meta.alert_config.max_total_score ?? 10;
+    const projected = Math.max(0, Math.min(maxTotal, currentScore + delta));
 
     const payload = {
       student_id: Number($("#occ-student").value),
@@ -572,7 +573,7 @@ async function renderOccurrenceForm() {
             <li><strong>Estudante:</strong> ${stOpt.textContent}</li>
             <li><strong>Gravidade:</strong> ${payload.severity}</li>
             <li><strong>Desconto aplicado:</strong> <span style="color:#dc2626;font-weight:700;">${delta.toFixed(2)} pontos</span></li>
-            <li><strong>Pontuação resultante estimada:</strong> ${projected.toFixed(2)} / 10,00</li>
+            <li><strong>Pontuação resultante estimada:</strong> ${projected.toFixed(2)} / ${(state.meta.alert_config.max_total_score ?? 10).toFixed(2)}</li>
           </ul>
           <p><small>Justificativa: "${payload.description}"</small></p>
         `,
@@ -806,7 +807,7 @@ async function renderStudentProfile(studentId) {
           <small>Matrícula: ${s.registration} | Turma: ${s.class_group} (${s.shift}) | Responsável: ${s.guardian_name}</small>
         </div>
         <div style="text-align:right;">
-          <div style="font-size:28px;font-weight:800;color:var(--navy);">${p.current_score.toFixed(2)} <small style="font-size:14px;">/ 10,00</small></div>
+          <div style="font-size:28px;font-weight:800;color:var(--navy);">${p.current_score.toFixed(2)} <small style="font-size:14px;">/ ${(state.meta.alert_config.max_total_score ?? 10).toFixed(2)}</small></div>
           ${alertBadge(p.alert)}
         </div>
       </div>
@@ -859,7 +860,7 @@ async function renderStudentProfile(studentId) {
       options: {
         responsive: true,
         maintainAspectRatio: false,
-        scales: { y: { min: 0, max: 10 } },
+        scales: { y: { min: 0, max: state.meta.alert_config.max_total_score ?? 10 } },
       },
     }));
   }
