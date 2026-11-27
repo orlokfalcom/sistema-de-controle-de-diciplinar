@@ -68,11 +68,50 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("#modal-close").addEventListener("click", closeModal);
   $("#menu-toggle").addEventListener("click", () => $("#sidebar").classList.toggle("open"));
 
-  document.querySelectorAll("[data-demo-email]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      $("#login-email").value = btn.dataset.demoEmail;
-      $("#login-password").value = btn.dataset.demoPass;
-      $("#login-form").requestSubmit();
+  $("#open-register-btn").addEventListener("click", () => {
+    openModal(
+      "Cadastro de Acesso",
+      `
+        <form id="register-form">
+          <label>Nome Completo</label>
+          <input id="reg-name" type="text" required minlength="3" placeholder="Seu nome completo" />
+          <label>E-mail Institucional</label>
+          <input id="reg-email" type="email" required placeholder="usuario@escola.edu.br" />
+          <label>Senha (mínimo 6 caracteres)</label>
+          <input id="reg-password" type="password" required minlength="6" placeholder="••••••••" />
+          <label>Perfil</label>
+          <select id="reg-role">
+            <option value="professor">Professor</option>
+            <option value="estudante">Estudante</option>
+          </select>
+          <div id="reg-error" class="alert-box danger hidden"></div>
+        </form>
+      `,
+      `
+        <button type="button" class="btn btn-outline" onclick="closeModal()">Cancelar</button>
+        <button type="button" id="reg-submit-btn" class="btn btn-primary" style="margin-top:0;">Confirmar Cadastro</button>
+      `
+    );
+    $("#reg-submit-btn").addEventListener("click", async () => {
+      $("#reg-error").classList.add("hidden");
+      try {
+        const user = await api("/api/auth/register", {
+          method: "POST",
+          body: JSON.stringify({
+            name: $("#reg-name").value.trim(),
+            email: $("#reg-email").value.trim(),
+            password: $("#reg-password").value,
+            role: $("#reg-role").value,
+          }),
+        });
+        closeModal();
+        state.user = user;
+        showToast("Cadastro realizado com sucesso!");
+        await initApp();
+      } catch (err) {
+        $("#reg-error").textContent = err.message;
+        $("#reg-error").classList.remove("hidden");
+      }
     });
   });
 
@@ -109,12 +148,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     navigate(state.currentTab);
   });
 
-  try {
-    state.user = await api("/api/auth/me");
-    await initApp();
-  } catch {
-    $("#login-view").classList.remove("hidden");
-  }
+  $("#app-shell").classList.add("hidden");
+  $("#login-view").classList.remove("hidden");
 });
 
 async function initApp() {

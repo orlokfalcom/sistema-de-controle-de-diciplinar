@@ -38,6 +38,7 @@ from app.schemas import (
     OccurrenceCreate,
     OccurrenceUpdate,
     PeriodCreate,
+    RegisterRequest,
     StudentContestationRequest,
     StudentCreate,
     StudentUpdate,
@@ -186,6 +187,48 @@ def login(payload: LoginRequest, request: Request, response: Response, db: Sessi
         entity_type="auth",
         entity_id=user.id,
         details={"email": user.email},
+        ip_address=request.client.host if request.client else None,
+    )
+    db.commit()
+    return {
+        "id": user.id,
+        "name": user.name,
+        "email": user.email,
+        "role": user.role,
+        "student_id": user.student_id,
+    }
+
+
+@app.post("/api/auth/register", status_code=status.HTTP_201_CREATED)
+def register(payload: RegisterRequest, request: Request, response: Response, db: Session = Depends(get_db)):
+    email = payload.email.strip().lower()
+    if db.query(User).filter(User.email == email).first():
+        raise HTTPException(status_code=400, detail="E-mail já cadastrado.")
+    role = payload.role if payload.role in ("professor", "estudante") else "professor"
+    user = User(
+        name=payload.name.strip(),
+        email=email,
+        password_hash=hash_password(payload.password),
+        role=role,
+        active=True,
+    )
+    db.add(user)
+    db.flush()
+    token = create_session_token(user)
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        max_age=SESSION_MAX_AGE_SECONDS,
+    )
+    log_audit(
+        db,
+        actor=user,
+        action="REGISTER_USER",
+        entity_type="user",
+        entity_id=user.id,
+        details={"email": user.email, "role": user.role},
         ip_address=request.client.host if request.client else None,
     )
     db.commit()

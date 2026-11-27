@@ -301,6 +301,17 @@
         saveDb(db);
         return { id: u.id, name: u.name, email: u.email, role: u.role, student_id: u.student_id };
       }
+      if (path === "/api/auth/register" && method === "POST") {
+        const em = body.email.trim().toLowerCase();
+        if (db.users.some((x) => x.email === em)) throw new Error("E-mail já cadastrado.");
+        const role = ["professor", "estudante"].includes(body.role) ? body.role : "professor";
+        const u = { id: ++db.nextId, name: body.name.trim(), email: em, password: body.password, role, active: true, student_id: null };
+        db.users.push(u);
+        db.currentUserId = u.id;
+        audit(db, u, "REGISTER_USER", "user", u.id, { email: u.email, role: u.role });
+        saveDb(db);
+        return { id: u.id, name: u.name, email: u.email, role: u.role, student_id: u.student_id };
+      }
       if (path === "/api/auth/logout" && method === "POST") {
         db.currentUserId = null;
         saveDb(db);

@@ -24,19 +24,11 @@
         <input id="login-password" type="password" required placeholder="••••••••" />
 
         <div id="login-error" class="alert-box danger hidden"></div>
-        <button type="submit" class="btn btn-primary btn-block">Entrar na plataforma</button>
-      </form>
-
-      <div class="demo-accounts">
-        <p class="demo-title">Acesso rápido (dados demonstrativos):</p>
-        <div class="demo-grid">
-          <button type="button" class="btn btn-outline btn-sm" data-demo-email="ana.silva@escola.edu.br" data-demo-pass="Prof@2026">Professora Ana</button>
-          <button type="button" class="btn btn-outline btn-sm" data-demo-email="coordenacao@escola.edu.br" data-demo-pass="Coord@2026">Coordenação</button>
-          <button type="button" class="btn btn-outline btn-sm" data-demo-email="lucas.souza@aluno.escola.edu.br" data-demo-pass="Aluno@2026">Estudante Lucas</button>
-          <button type="button" class="btn btn-outline btn-sm" data-demo-email="admin@escola.edu.br" data-demo-pass="Admin@2026">Administrador</button>
-          <button type="button" class="btn btn-primary btn-sm" style="grid-column:span 2;margin-top:4px;" data-demo-email="teste@escola.edu.br" data-demo-pass="Teste@2026">🧪 Acesso de Teste (Completo)</button>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px;">
+          <button type="submit" class="btn btn-primary" style="margin-top:0;">Login</button>
+          <button type="button" id="open-register-btn" class="btn btn-outline">Cadastro</button>
         </div>
-      </div>
+      </form>
 
       <p class="lgpd-note">
         Proteção de dados conforme LGPD. A pontuação comportamental é exclusivamente pedagógica e não integra notas curriculares.
