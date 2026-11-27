@@ -1,0 +1,196 @@
+"""Testes automatizados das regras de pontuação, permissões, auditoria e relatórios."""
+import os
+import tempfile
+import unittest
+
+_TMP_DIR = tempfile.mkdtemp(prefix="pedagogico_test_")
+os.environ["DATABASE_URL"] = f"sqlite:///{os.path.join(_TMP_DIR, 'test.db').replace(os.sep, '/')}"
+
+from fastapi.testclient import TestClient  # noqa: E402
+from app.main import app  # noqa: E402
+from app.scoring import classify_alert  # noqa: E402
+
+
+class TestPedagogicalSystem(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._ctx = TestClient(app)
+        cls.client = cls._ctx.__enter__()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._ctx.__exit__(None, None, None)
+
+    def _login(self, email: str, password: str):
+        r = self.client.post("/api/auth/login", json={"email": email, "password": password})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def test_01_demo_data_and_alert_tiers(self):
+        self._login("ana.silva@escola.edu.br", "Prof@2026")
+        dash = self.client.get("/api/dashboard/teacher")
+        self.assertEqual(dash.status_code, 200)
+        data = dash.json()
+        self.assertEqual(data["total_students"], 10)
+        self.assertGreaterEqual(data["positive_occurrences"], 4)
+        self.assertGreaterEqual(data["negative_occurrences"], 10)
+
+        # Classificação exata de alertas
+        self.assertEqual(classify_alert(8.5)["level"], "preventiva")
+        self.assertEqual(classify_alert(7.0)["level"], "acompanhamento")
+        self.assertEqual(classify_alert(5.0)["level"], "intervencao")
+        self.assertEqual(classify_alert(3.5)["level"], "coordenacao")
+
+    def test_02_scoring_rules_max_deduction_floor_zero_and_ceiling_ten(self):
+        self._login("ana.silva@escola.edu.br", "Prof@2026")
+
+        # Cria estudante novo -> deve iniciar com 10.00
+        st_res = self.client.post(
+            "/api/students",
+            json={
+                "full_name": "Estudante Teste Regras",
+                "registration": "TEST-999",
+                "class_group": "9º Ano A",
+                "school_year": "9º Ano",
+                "shift": "Manhã",
+                "guardian_name": "Responsável Teste",
+                "guardian_contact": "(11) 99999-0000",
+            },
+        )
+        self.assertEqual(st_res.status_code, 201, st_res.text)
+        sid = st_res.json()["id"]
+
+        profile = self.client.get(f"/api/students/{sid}/profile").json()
+        self.assertEqual(profile["current_score"], 10.0)
+
+        # Regra: nenhuma marcação pode retirar mais de 2 pontos
+        over_deduct = self.client.post(
+            "/api/occurrences",
+            json={
+                "student_id": sid,
+                "kind": "negativa",
+                "category": "Normas escolares",
+                "severity": "Gravíssima",
+                "points_delta": -2.50,
+                "description": "Tentativa de desconto acima de 2 pontos deve ser bloqueada.",
+            },
+        )
+        self.assertEqual(over_deduct.status_code, 400)
+
+        # Regra: não permitir desconto por falta/atraso sem critério configurado
+        absence_deduct = self.client.post(
+            "/api/occurrences",
+            json={
+                "student_id": sid,
+                "kind": "negativa",
+                "category": "Falta / Atraso (requer critério configurado)",
+                "severity": "Leve",
+                "description": "Tentativa de desconto automático por atraso sem critério.",
+            },
+        )
+        self.assertEqual(absence_deduct.status_code, 400)
+
+        # Aplica 6 ocorrências gravíssimas (-2.00 cada = -12.00) -> piso deve permanecer 0.00
+        for i in range(6):
+            r = self.client.post(
+                "/api/occurrences",
+                json={
+                    "student_id": sid,
+                    "kind": "negativa",
+                    "category": "Normas escolares",
+                    "severity": "Gravíssima",
+                    "description": f"Ocorrência gravíssima de teste #{i+1} com justificativa completa.",
+                },
+            )
+            self.assertEqual(r.status_code, 201, r.text)
+
+        profile = self.client.get(f"/api/students/{sid}/profile").json()
+        self.assertEqual(profile["current_score"], 0.0)
+
+        # Recuperação positiva (+1.00) -> deve subir para 1.00
+        pos = self.client.post(
+            "/api/occurrences",
+            json={
+                "student_id": sid,
+                "kind": "positiva",
+                "category": "Participação e engajamento",
+                "severity": "Atitude de destaque",
+                "description": "Recuperação positiva com atitude exemplar em sala de aula.",
+            },
+        )
+        self.assertEqual(pos.status_code, 201)
+        profile = self.client.get(f"/api/students/{sid}/profile").json()
+        self.assertEqual(profile["current_score"], 1.0)
+
+        # Estudante com nota 10 recebe anotação positiva -> teto deve permanecer 10.00
+        mariana = self.client.get("/api/students?q=Mariana").json()[0]
+        self.assertEqual(mariana["current_score"], 10.0)
+
+    def test_03_professor_cannot_modify_other_professor_record_and_audit_trail(self):
+        # Ana cria uma ocorrência
+        self._login("ana.silva@escola.edu.br", "Prof@2026")
+        st = self.client.get("/api/students?q=2026004").json()[0]
+        created = self.client.post(
+            "/api/occurrences",
+            json={
+                "student_id": st["id"],
+                "kind": "negativa",
+                "category": "Comportamento em sala",
+                "severity": "Leve",
+                "description": "Registro criado pela Profa. Ana para teste de permissão.",
+            },
+        )
+        self.assertEqual(created.status_code, 201)
+        occ_id = created.json()["id"]
+
+        # Carlos tenta editar ocorrência da Ana -> 403 Forbidden
+        self._login("carlos.lima@escola.edu.br", "Prof@2026")
+        forbidden = self.client.put(
+            f"/api/occurrences/{occ_id}",
+            json={"description": "Tentativa indevida de alteração por outro professor."},
+        )
+        self.assertEqual(forbidden.status_code, 403)
+
+        # Coordenação anula registro com justificativa -> pontuação volta a 10.00 e gera auditoria
+        self._login("coordenacao@escola.edu.br", "Coord@2026")
+        rev = self.client.post(
+            f"/api/occurrences/{occ_id}/review",
+            json={"action": "anular", "coordination_note": "Registro anulado após mediação pedagógica."},
+        )
+        self.assertEqual(rev.status_code, 200)
+        self.assertEqual(rev.json()["status"], "anulada")
+
+        profile = self.client.get(f"/api/students/{st['id']}/profile").json()
+        self.assertEqual(profile["current_score"], 10.0)
+
+        audit = self.client.get("/api/audit?limit=20").json()
+        actions = [a["action"] for a in audit]
+        self.assertIn("COORD_REVIEW_ANULAR", actions)
+        self.assertIn("CREATE_OCCURRENCE", actions)
+
+    def test_04_student_rights_and_reports_pdf_excel(self):
+        self._login("lucas.souza@aluno.escola.edu.br", "Aluno@2026")
+        occs = self.client.get("/api/occurrences").json()
+        self.assertTrue(len(occs) > 0)
+
+        # Estudante não pode acessar perfil de outro colega
+        other = self.client.get("/api/students/2/profile")
+        self.assertEqual(other.status_code, 403)
+
+        # Estudante registra ciência
+        ack = self.client.post(f"/api/occurrences/{occs[0]['id']}/acknowledge")
+        self.assertEqual(ack.status_code, 200)
+
+        # Relatórios PDF e Excel
+        self._login("coordenacao@escola.edu.br", "Coord@2026")
+        pdf = self.client.get("/api/reports/export?format=pdf&report_type=geral")
+        self.assertEqual(pdf.status_code, 200)
+        self.assertTrue(pdf.content.startswith(b"%PDF"))
+
+        xlsx = self.client.get("/api/reports/export?format=xlsx&report_type=turma&class_group=9%C2%BA%20Ano%20A")
+        self.assertEqual(xlsx.status_code, 200)
+        self.assertTrue(xlsx.content.startswith(b"PK"))
+
+
+if __name__ == "__main__":
+    unittest.main()

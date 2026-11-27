@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sistema de Controle Pedagógico e Acompanhamento Comportamental</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <!-- Tela de Login -->
+  <div id="login-view" class="login-wrapper">
+    <div class="login-card">
+      <div class="brand-badge">Acompanhamento Pedagógico</div>
+      <h1>Sistema de Controle Pedagógico</h1>
+      <p class="subtitle">Acompanhamento comportamental, socioemocional e diálogo educativo.</p>
+
+      <form id="login-form">
+        <label for="login-email">E-mail institucional</label>
+        <input id="login-email" type="email" required placeholder="usuario@escola.edu.br" />
+
+        <label for="login-password">Senha</label>
+        <input id="login-password" type="password" required placeholder="••••••••" />
+
+        <div id="login-error" class="alert-box danger hidden"></div>
+        <button type="submit" class="btn btn-primary btn-block">Entrar na plataforma</button>
+      </form>
+
+      <div class="demo-accounts">
+        <p class="demo-title">Acesso rápido (dados demonstrativos):</p>
+        <div class="demo-grid">
+          <button type="button" class="btn btn-outline btn-sm" data-demo-email="ana.silva@escola.edu.br" data-demo-pass="Prof@2026">Professora Ana</button>
+          <button type="button" class="btn btn-outline btn-sm" data-demo-email="coordenacao@escola.edu.br" data-demo-pass="Coord@2026">Coordenação</button>
+          <button type="button" class="btn btn-outline btn-sm" data-demo-email="lucas.souza@aluno.escola.edu.br" data-demo-pass="Aluno@2026">Estudante Lucas</button>
+          <button type="button" class="btn btn-outline btn-sm" data-demo-email="admin@escola.edu.br" data-demo-pass="Admin@2026">Administrador</button>
+        </div>
+      </div>
+
+      <p class="lgpd-note">
+        Proteção de dados conforme LGPD. A pontuação comportamental é exclusivamente pedagógica e não integra notas curriculares.
+      </p>
+    </div>
+  </div>
+
+  <!-- Aplicação Principal -->
+  <div id="app-shell" class="app-shell hidden">
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-header">
+        <div class="logo-mark">SP</div>
+        <div>
+          <div class="logo-title">Controle Pedagógico</div>
+          <div class="logo-sub" id="active-period-label">Período ativo</div>
+        </div>
+      </div>
+
+      <nav class="nav-menu" id="nav-menu"></nav>
+
+      <div class="sidebar-footer">
+        <div class="user-chip">
+          <div class="user-name" id="user-name">-</div>
+          <div class="user-role" id="user-role">-</div>
+        </div>
+        <button id="logout-btn" class="btn btn-outline btn-sm btn-block">Sair</button>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <button id="menu-toggle" class="btn btn-outline btn-sm mobile-only" aria-label="Abrir menu">☰ Menu</button>
+        <h2 id="page-title">Painel</h2>
+        <div class="topbar-actions">
+          <select id="global-period-select" aria-label="Selecionar período avaliativo"></select>
+        </div>
+      </header>
+
+      <div class="pedagogical-banner">
+        <strong>Diretriz Pedagógica:</strong> A pontuação comportamental (0 a 10) orienta o acompanhamento socioemocional e não altera notas curriculares, aprovação ou frequência escolar.
+      </div>
+
+      <main id="main-content" class="main-content"></main>
+    </div>
+  </div>
+
+  <!-- Modal Genérico -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-title">Confirmação</h3>
+        <button id="modal-close" class="btn-icon" aria-label="Fechar">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+      <div id="modal-footer" class="modal-footer"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+</body>
+</html>
