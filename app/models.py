@@ -170,3 +170,114 @@ class AuditLog(Base):
     entity_id = Column(String(60), nullable=True)
     details_json = Column(Text, nullable=False)
     ip_address = Column(String(64), nullable=True)
+
+
+class StudentDimensionScore(Base):
+    """4 indicadores independentes de desenvolvimento por estudante e período."""
+    __tablename__ = "student_dimension_scores"
+    __table_args__ = (UniqueConstraint("student_id", "period_id", "dimension_key", name="uq_student_period_dim"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    student_id = Column(Integer, ForeignKey("students.id", ondelete="CASCADE"), nullable=False, index=True)
+    period_id = Column(Integer, ForeignKey("academic_periods.id", ondelete="CASCADE"), nullable=False, index=True)
+    dimension_key = Column(String(60), nullable=False, index=True)
+    score = Column(Float, default=10.0, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class DimensionAssessment(Base):
+    """Registros formativos nas 6 dimensões pedagógicas (sem diagnóstico psicológico)."""
+    __tablename__ = "dimension_assessments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    student_id = Column(Integer, ForeignKey("students.id", ondelete="CASCADE"), nullable=False, index=True)
+    period_id = Column(Integer, ForeignKey("academic_periods.id", ondelete="CASCADE"), nullable=False, index=True)
+    teacher_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    dimension = Column(String(60), nullable=False, index=True)
+    competency = Column(String(120), nullable=False)
+    observation = Column(Text, nullable=False)
+    evidence_note = Column(Text, nullable=True)
+    points_delta = Column(Float, default=0.0, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    student = relationship("Student")
+    teacher = relationship("User", foreign_keys=[teacher_id])
+
+
+class PidePlan(Base):
+    """PIDE — Plano Individual de Desenvolvimento do Estudante."""
+    __tablename__ = "pide_plans"
+
+    id = Column(Integer, primary_key=True, index=True)
+    student_id = Column(Integer, ForeignKey("students.id", ondelete="CASCADE"), nullable=False, index=True)
+    period_id = Column(Integer, ForeignKey("academic_periods.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_by_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    descriptive_diagnosis = Column(Text, nullable=False)
+    strengths = Column(Text, nullable=False)
+    development_areas = Column(Text, nullable=False)
+    short_term_objectives = Column(Text, nullable=False)
+    measurable_goals = Column(Text, nullable=False)
+    strategies = Column(Text, nullable=False)
+    responsible_parties = Column(String(255), nullable=False)
+    review_deadline = Column(Date, nullable=True)
+    evolution_log = Column(Text, default="", nullable=False)
+    status = Column(String(30), default="ativo", nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+    student = relationship("Student")
+    created_by = relationship("User", foreign_keys=[created_by_id])
+
+
+class RestorativeMediation(Base):
+    """Sistema de Mediação e Justiça Restaurativa com proteção de identidade e risco."""
+    __tablename__ = "restorative_mediations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    period_id = Column(Integer, ForeignKey("academic_periods.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_by_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    title = Column(String(200), nullable=False)
+    involved_student_ids_json = Column(Text, default="[]", nullable=False)  # Acesso restrito
+    situation_summary = Column(Text, nullable=False)
+    accounts_and_listening = Column(Text, default="", nullable=False)
+    analysis = Column(Text, default="", nullable=False)
+    mediation_proposal = Column(Text, default="", nullable=False)
+    commitments = Column(Text, default="", nullable=False)
+    followup_notes = Column(Text, default="", nullable=False)
+    safety_risk_flag = Column(Boolean, default=False, nullable=False)
+    step = Column(String(40), default="registro", nullable=False)
+    status = Column(String(30), default="em_andamento", nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class RecoveryAction(Base):
+    """Ações educativas de recuperação pedagógica (sem tarefas humilhantes)."""
+    __tablename__ = "recovery_actions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    student_id = Column(Integer, ForeignKey("students.id", ondelete="CASCADE"), nullable=False, index=True)
+    period_id = Column(Integer, ForeignKey("academic_periods.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_by_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    action_type = Column(String(80), nullable=False)
+    description = Column(Text, nullable=False)
+    points_reward = Column(Float, default=0.5, nullable=False)
+    status = Column(String(30), default="pendente", nullable=False)  # pendente | concluida
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    student = relationship("Student")
+
+
+class GovernanceConsent(Base):
+    """Registro de consentimento e conformidade LGPD/ECA/LDB."""
+    __tablename__ = "governance_consents"
+
+    id = Column(Integer, primary_key=True, index=True)
+    student_id = Column(Integer, ForeignKey("students.id", ondelete="CASCADE"), nullable=True)
+    guardian_name = Column(String(180), nullable=False)
+    purpose = Column(String(200), nullable=False)
+    granted = Column(Boolean, default=True, nullable=False)
+    retention_days = Column(Integer, default=1825, nullable=False)  # 5 anos
+    recorded_by_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    recorded_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)

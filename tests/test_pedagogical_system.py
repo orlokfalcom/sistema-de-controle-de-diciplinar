@@ -384,6 +384,99 @@ class TestPedagogicalSystem(unittest.TestCase):
             },
         )
 
+    def test_07_nexus_edu_modules_pide_mediation_recovery_dimensions_ai_governance(self):
+        self._login("coordenacao@escola.edu.br", "Coord@2026")
+        students = self.client.get("/api/students").json()
+        s1, s2 = students[0]["id"], students[1]["id"]
+
+        # 1) Ocorrência coletiva apenas para estudantes selecionados
+        coll = self.client.post(
+            "/api/occurrences/collective",
+            json={
+                "student_ids": [s1, s2],
+                "kind": "positiva",
+                "category": "Colaboração e liderança",
+                "severity": "Participação exemplar",
+                "description": "Projeto coletivo de ciências apresentado com excelência.",
+            },
+        )
+        self.assertEqual(coll.status_code, 201, coll.text)
+        self.assertEqual(coll.json()["created_count"], 2)
+
+        # 2) 4 Indicadores independentes e avaliação formativa
+        assess = self.client.post(
+            "/api/dimensions/assess",
+            json={
+                "student_id": s1,
+                "dimension": "desenvolvimento_socioemocional",
+                "competency": "Empatia",
+                "observation": "Auxiliou colega recém-chegado na adaptação escolar.",
+                "points_delta": 0.0,
+            },
+        )
+        self.assertEqual(assess.status_code, 201, assess.text)
+        dims = self.client.get(f"/api/dimensions/{s1}").json()
+        self.assertEqual(len(dims["indicators"]), 4)
+
+        # 3) PIDE
+        pide = self.client.post(
+            "/api/pide",
+            json={
+                "student_id": s1,
+                "descriptive_diagnosis": "Estudante com bom potencial colaborativo e necessidade de organização.",
+                "strengths": "Comunicação e trabalho em equipe",
+                "development_areas": "Gestão de tempo",
+                "short_term_objectives": "Entregar todas as tarefas no prazo por 3 semanas",
+                "measurable_goals": "100% das entregas em dia",
+                "strategies": "Agenda guiada e feedback semanal",
+                "responsible_parties": "Coordenação e Professores",
+            },
+        )
+        self.assertEqual(pide.status_code, 201, pide.text)
+
+        # 4) Mediação e Justiça Restaurativa (regra de segurança para risco)
+        med = self.client.post(
+            "/api/mediations",
+            json={
+                "title": "Conflito com risco de segurança",
+                "involved_student_ids": [s1, s2],
+                "situation_summary": "Situação encaminhada para protocolo de proteção institucional.",
+                "safety_risk_flag": True,
+            },
+        )
+        self.assertEqual(med.status_code, 201)
+        mid = med.json()["id"]
+        blocked_med = self.client.put(f"/api/mediations/{mid}", json={"step": "proposta_mediacao"})
+        self.assertEqual(blocked_med.status_code, 400)
+
+        # 5) Recuperação pedagógica concluída
+        rec = self.client.post(
+            "/api/recovery",
+            json={
+                "student_id": s1,
+                "action_type": "Projeto colaborativo",
+                "description": "Organização da feira cultural da turma.",
+                "points_reward": 0.5,
+            },
+        )
+        self.assertEqual(rec.status_code, 201)
+        comp = self.client.post(f"/api/recovery/{rec.json()['id']}/complete")
+        self.assertEqual(comp.status_code, 200)
+
+        # 6) Inteligência Pedagógica e Assistente Explicável
+        ins = self.client.get("/api/intelligence/insights")
+        self.assertEqual(ins.status_code, 200)
+        ai = self.client.post("/api/intelligence/assistant", json={"student_id": s1, "task": "pide"})
+        self.assertEqual(ai.status_code, 200)
+        self.assertIn("PIDE", ai.json()["title"])
+
+        # 7) Governança LGPD/ECA/LDB
+        cons = self.client.post(
+            "/api/governance/consents",
+            json={"student_id": s1, "guardian_name": "Marcos Souza", "purpose": "Acompanhamento pedagógico", "granted": True},
+        )
+        self.assertEqual(cons.status_code, 201)
+
 
 if __name__ == "__main__":
     unittest.main()

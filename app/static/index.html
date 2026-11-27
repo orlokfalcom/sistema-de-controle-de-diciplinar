@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Sistema de Controle Pedagógico e Acompanhamento Comportamental</title>
+  <title>NEXUS EDU — Inteligência e Desenvolvimento Pedagógico</title>
   <link rel="stylesheet" href="/static/styles.css" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" defer></script>
   <script src="/static/app.js" defer></script>
@@ -12,9 +12,9 @@
   <!-- Tela de Login -->
   <div id="login-view" class="login-wrapper">
     <div class="login-card">
-      <div class="brand-badge">Acompanhamento Pedagógico</div>
-      <h1>Sistema de Controle Pedagógico</h1>
-      <p class="subtitle">Acompanhamento comportamental, socioemocional e diálogo educativo.</p>
+      <div class="brand-badge">NEXUS EDU</div>
+      <h1>Inteligência e Desenvolvimento Pedagógico</h1>
+      <p class="subtitle">Plataforma de acompanhamento integral, socioemocional e restaurativo.</p>
 
       <form id="login-form">
         <label for="login-email">E-mail institucional</label>
@@ -40,9 +40,9 @@
   <div id="app-shell" class="app-shell hidden">
     <aside id="sidebar" class="sidebar">
       <div class="sidebar-header">
-        <div class="logo-mark">SP</div>
+        <div class="logo-mark">NX</div>
         <div>
-          <div class="logo-title">Controle Pedagógico</div>
+          <div class="logo-title">NEXUS EDU</div>
           <div class="logo-sub" id="active-period-label">Período ativo</div>
         </div>
       </div>
@@ -61,9 +61,11 @@
     <div class="main-area">
       <header class="topbar">
         <button id="menu-toggle" class="btn btn-outline btn-sm mobile-only" aria-label="Abrir menu">☰ Menu</button>
-        <h2 id="page-title">Painel</h2>
-        <div class="topbar-actions">
+        <h2 id="page-title">Visão Geral</h2>
+        <div class="topbar-actions" style="flex-wrap:wrap;">
+          <input id="global-search-input" type="search" placeholder="Pesquisar estudante..." style="width:170px;" aria-label="Pesquisa global" />
           <select id="global-period-select" aria-label="Selecionar período avaliativo"></select>
+          <button id="theme-toggle-btn" class="btn btn-outline btn-sm" title="Alternar modo claro/escuro" aria-label="Alternar tema">🌙</button>
         </div>
       </header>
 

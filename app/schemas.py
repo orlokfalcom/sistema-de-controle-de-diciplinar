@@ -136,3 +136,84 @@ class TeacherProfileInput(BaseModel):
 class TeacherAccessBatchRequest(BaseModel):
     teachers: list[TeacherProfileInput]
 
+
+class CollectiveOccurrenceCreate(BaseModel):
+    student_ids: list[int] = Field(..., min_length=1)
+    period_id: Optional[int] = None
+    occurred_at: Optional[datetime] = None
+    kind: str
+    category: str = Field(..., min_length=2, max_length=100)
+    severity: str = Field(..., min_length=2, max_length=60)
+    points_delta: Optional[float] = None
+    description: str = Field(..., min_length=10)
+
+
+class DimensionAssessmentCreate(BaseModel):
+    student_id: int
+    period_id: Optional[int] = None
+    dimension: str
+    competency: str = Field(..., min_length=2, max_length=120)
+    observation: str = Field(..., min_length=5)
+    evidence_note: Optional[str] = None
+    points_delta: float = Field(0.0, ge=-2.0, le=2.0)
+
+
+class PidePlanCreate(BaseModel):
+    student_id: int
+    period_id: Optional[int] = None
+    descriptive_diagnosis: str = Field(..., min_length=10)
+    strengths: str = Field(..., min_length=5)
+    development_areas: str = Field(..., min_length=5)
+    short_term_objectives: str = Field(..., min_length=5)
+    measurable_goals: str = Field(..., min_length=5)
+    strategies: str = Field(..., min_length=5)
+    responsible_parties: str = Field(..., min_length=3, max_length=255)
+    review_deadline: Optional[date] = None
+
+
+class PidePlanUpdate(BaseModel):
+    evolution_log: Optional[str] = None
+    status: Optional[str] = None
+    measurable_goals: Optional[str] = None
+
+
+class MediationCreate(BaseModel):
+    period_id: Optional[int] = None
+    title: str = Field(..., min_length=4, max_length=200)
+    involved_student_ids: list[int] = Field(default_factory=list)
+    situation_summary: str = Field(..., min_length=10)
+    safety_risk_flag: bool = False
+
+
+class MediationUpdate(BaseModel):
+    step: Optional[str] = None
+    accounts_and_listening: Optional[str] = None
+    analysis: Optional[str] = None
+    mediation_proposal: Optional[str] = None
+    commitments: Optional[str] = None
+    followup_notes: Optional[str] = None
+    status: Optional[str] = None
+    safety_risk_flag: Optional[bool] = None
+
+
+class RecoveryActionCreate(BaseModel):
+    student_id: int
+    period_id: Optional[int] = None
+    action_type: str
+    description: str = Field(..., min_length=5)
+    points_reward: float = Field(0.5, gt=0, le=2.0)
+
+
+class GovernanceConsentCreate(BaseModel):
+    student_id: Optional[int] = None
+    guardian_name: str = Field(..., min_length=3, max_length=180)
+    purpose: str = Field(..., min_length=5, max_length=200)
+    granted: bool = True
+    retention_days: int = Field(1825, ge=30, le=3650)
+
+
+class AssistantQueryRequest(BaseModel):
+    period_id: Optional[int] = None
+    student_id: Optional[int] = None
+    task: str = "resumo"
+

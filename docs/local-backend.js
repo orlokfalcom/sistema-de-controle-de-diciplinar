@@ -336,6 +336,19 @@
           negative_severities: computeSeverities(db.alert_config.max_deduction_limit),
           positive_recognitions: POSITIVE_RECOGNITIONS,
           categories: CATEGORIES,
+          dimensions_catalog: {
+            desenvolvimento_academico: { label: "Desenvolvimento Acadêmico" },
+            convivencia_responsabilidade: { label: "Comportamento e Convivência" },
+            desenvolvimento_socioemocional: { label: "Desenvolvimento Socioemocional (CASEL/BNCC)" },
+            participacao_comprometimento: { label: "Participação, Protagonismo e Comprometimento" },
+          },
+          recovery_action_types: [
+            { key: "reflexao_orientada", label: "Reflexão orientada", default_reward: 0.5 },
+            { key: "atividade_responsabilidade", label: "Atividade de responsabilidade", default_reward: 0.5 },
+            { key: "projeto_colaborativo", label: "Projeto colaborativo", default_reward: 0.75 },
+            { key: "mediacao_conflitos", label: "Mediação de conflitos", default_reward: 0.5 },
+            { key: "acao_reparacao", label: "Ação de reparação", default_reward: 0.75 },
+          ],
           periods: db.periods,
           active_period_id: active.id,
           classes,
@@ -627,6 +640,116 @@
         a.download = `backup_pedagogico_${new Date().toISOString().slice(0, 10)}.json`;
         a.click();
         return { ok: true, files: [a.download] };
+      }
+
+      // NEXUS EDU: PIDE, Mediação, Recuperação, Dimensões e Inteligência
+      db.pide_plans = db.pide_plans || [];
+      db.mediations = db.mediations || [];
+      db.recoveries = db.recoveries || [];
+      db.dimension_scores = db.dimension_scores || {};
+
+      const dimMatch = path.match(/^\/api\/dimensions\/(\d+)$/);
+      if (dimMatch) {
+        const sid = Number(dimMatch[1]);
+        const maxT = db.alert_config.max_total_score || 10;
+        const keys = {
+          desenvolvimento_academico: "Desenvolvimento Acadêmico",
+          convivencia_responsabilidade: "Comportamento e Convivência",
+          desenvolvimento_socioemocional: "Desenvolvimento Socioemocional (CASEL/BNCC)",
+          participacao_comprometimento: "Participação, Protagonismo e Comprometimento",
+        };
+        const indicators = {};
+        for (const [k, label] of Object.entries(keys)) {
+          const val = db.dimension_scores[`${sid}_${k}`] ?? maxT;
+          indicators[k] = { label, score: val };
+        }
+        return { indicators, assessments: [] };
+      }
+      if (path === "/api/dimensions/assess" && method === "POST") {
+        const maxT = db.alert_config.max_total_score || 10;
+        const key = `${body.student_id}_${body.dimension}`;
+        const cur = db.dimension_scores[key] ?? maxT;
+        db.dimension_scores[key] = clamp(cur + (body.points_delta || 0), maxT);
+        saveDb(db);
+        return { id: ++db.nextId, new_score: db.dimension_scores[key] };
+      }
+      if (path === "/api/pide" && method === "GET") {
+        return db.pide_plans.map((p) => {
+          const st = db.students.find((s) => s.id === p.student_id);
+          return { ...p, student_name: st ? st.full_name : "-", class_group: st ? st.class_group : "-" };
+        });
+      }
+      if (path === "/api/pide" && method === "POST") {
+        const p = { id: ++db.nextId, status: "ativo", ...body };
+        db.pide_plans.unshift(p);
+        saveDb(db);
+        return p;
+      }
+      if (path === "/api/mediations" && method === "GET") return db.mediations;
+      if (path === "/api/mediations" && method === "POST") {
+        const m = { id: ++db.nextId, step: "registro", status: body.safety_risk_flag ? "protocolo_protecao" : "em_andamento", ...body };
+        db.mediations.unshift(m);
+        saveDb(db);
+        return m;
+      }
+      if (path === "/api/recovery" && method === "GET") {
+        return db.recoveries.map((r) => {
+          const st = db.students.find((s) => s.id === r.student_id);
+          return { ...r, student_name: st ? st.full_name : "-" };
+        });
+      }
+      if (path === "/api/recovery" && method === "POST") {
+        const r = { id: ++db.nextId, status: "pendente", ...body };
+        db.recoveries.unshift(r);
+        saveDb(db);
+        return r;
+      }
+      const recComp = path.match(/^\/api\/recovery\/(\d+)\/complete$/);
+      if (recComp && method === "POST") {
+        const r = db.recoveries.find((x) => x.id === Number(recComp[1]));
+        r.status = "concluida";
+        const st = db.students.find((s) => s.id === r.student_id);
+        db.occurrences.push({
+          id: ++db.nextId,
+          student_id: r.student_id,
+          period_id: r.period_id || activePeriod(db).id,
+          teacher_id: user.id,
+          class_group: st ? st.class_group : "-",
+          occurred_at: new Date().toISOString(),
+          kind: "positiva",
+          category: "Colaboração e liderança",
+          severity: `Recuperação: ${r.action_type}`,
+          points_delta: r.points_reward,
+          description: `Recuperação pedagógica concluída: ${r.description}`,
+          status: "ativa",
+        });
+        recalcAll(db);
+        saveDb(db);
+        return { ok: true };
+      }
+      if (path === "/api/intelligence/insights") {
+        const insights = db.students.slice(0, 3).map((s) => ({
+          student_id: s.id,
+          student_name: s.full_name,
+          title: "Acompanhamento Preventivo NEXUS EDU",
+          priority: "media",
+          explanation: `Saldo atual ${getStudentScore(db, s.id, activePeriod(db).id).toFixed(2)} no período.`,
+          recommendation: "Manter feedbacks positivos semanais e metas de evolução individual.",
+        }));
+        return {
+          total_insights: insights.length,
+          insights,
+          disclaimer: "Recomendações explicáveis baseadas nos registros pedagógicos, sem diagnósticos ou punições automáticas.",
+        };
+      }
+      if (path === "/api/intelligence/assistant" && method === "POST") {
+        const st = body.student_id ? db.students.find((s) => s.id === Number(body.student_id)) : null;
+        return {
+          title: st ? `Assistente NEXUS EDU — ${st.full_name}` : "Síntese Inteligente da Escola",
+          content: st
+            ? `Recomenda-se acompanhamento formativo contínuo para ${st.full_name} (${st.class_group}), valorizando conquistas e metas de curto prazo.`
+            : "Priorize os estudantes com necessidade de PIDE ativo e ações restaurativas preventivas.",
+        };
       }
       return {};
     },

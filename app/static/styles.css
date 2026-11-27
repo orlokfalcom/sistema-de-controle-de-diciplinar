@@ -3,6 +3,8 @@
   --navy-dark: #0f1f36;
   --blue: #2563eb;
   --indigo: #4f46e5;
+  --purple: #7c3aed;
+  --purple-bg: #f5f3ff;
   --bg: #f4f7fb;
   --surface: #ffffff;
   --surface-soft: #f8fafc;
@@ -25,6 +27,28 @@
   --shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
   --shadow-lg: 0 20px 45px -10px rgba(15, 23, 42, 0.25);
 }
+
+[data-theme="dark"] {
+  --bg: #0b1120;
+  --surface: #111827;
+  --surface-soft: #1e293b;
+  --border: #1f2937;
+  --border-strong: #334155;
+  --text: #f1f5f9;
+  --muted: #94a3b8;
+  --navy: #60a5fa;
+  --navy-dark: #090e1a;
+  --shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
+}
+[data-theme="dark"] .topbar { background: rgba(17, 24, 39, 0.9); }
+[data-theme="dark"] input, [data-theme="dark"] select, [data-theme="dark"] textarea, [data-theme="dark"] table, [data-theme="dark"] .modal-card {
+  background: #111827;
+  color: var(--text);
+}
+[data-theme="dark"] th { background: #1e293b; color: #e2e8f0; }
+[data-theme="dark"] tbody tr:hover td { background: #1e293b; }
+[data-theme="dark"] .btn-outline { background: #1e293b; color: #e2e8f0; border-color: #334155; }
+[data-theme="dark"] .pedagogical-banner { background: #172554; border-color: #1e3a8a; color: #bfdbfe; }
 
 * { box-sizing: border-box; }
 

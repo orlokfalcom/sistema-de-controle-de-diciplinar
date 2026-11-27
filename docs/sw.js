@@ -1,4 +1,4 @@
-const CACHE_NAME = "pedagogico-android-v2";
+const CACHE_NAME = "pedagogico-android-v3";
 const ASSETS = [
   "./",
   "./index.html",

@@ -20,24 +20,46 @@ from app.models import (
     AcademicPeriod,
     AlertConfig,
     AuditLog,
+    DimensionAssessment,
+    GovernanceConsent,
     InterventionPlan,
     Occurrence,
+    PidePlan,
+    RecoveryAction,
+    RestorativeMediation,
     Student,
+    StudentDimensionScore,
     StudentPeriodScore,
     User,
+)
+from app.intelligence import (
+    DIMENSIONS_CATALOG,
+    RECOVERY_ACTION_TYPES,
+    RESTORATIVE_STEPS,
+    assist_pedagogical_query,
+    generate_pedagogical_insights,
 )
 from app.reports import build_excel_report, build_pdf_report
 from app.importer import parse_ded_file
 from app.schemas import (
     AlertConfigUpdate,
+    AssistantQueryRequest,
+    CollectiveOccurrenceCreate,
     CoordinationReviewRequest,
     DedImportConfirmRequest,
+    DimensionAssessmentCreate,
+    GovernanceConsentCreate,
     InterventionPlanCreate,
     InterventionPlanUpdate,
     LoginRequest,
+    MediationCreate,
+    MediationUpdate,
     OccurrenceCreate,
     OccurrenceUpdate,
     PeriodCreate,
+    PidePlanCreate,
+    PidePlanUpdate,
+    RecoveryActionCreate,
     RegisterRequest,
     StudentContestationRequest,
     StudentCreate,
@@ -284,6 +306,9 @@ def get_meta(current_user: User = Depends(get_current_user), db: Session = Depen
         "negative_severities": compute_severity_distribution(cfg.max_deduction_limit),
         "positive_recognitions": POSITIVE_RECOGNITIONS,
         "categories": OCCURRENCE_CATEGORIES,
+        "dimensions_catalog": DIMENSIONS_CATALOG,
+        "recovery_action_types": RECOVERY_ACTION_TYPES,
+        "restorative_steps": RESTORATIVE_STEPS,
         "periods": [
             {
                 "id": p.id,
@@ -1513,3 +1538,469 @@ def create_backup(
     log_audit(db, current_user, "CREATE_BACKUP", "system", stamp, {"files": created_files})
     db.commit()
     return {"ok": True, "files": created_files}
+
+
+# ---------------------------------------------------------------------------
+# NEXUS EDU: Ocorrências Coletivas, 6 Dimensões, PIDE, Mediação, Recuperação e IA
+# ---------------------------------------------------------------------------
+@app.post("/api/occurrences/collective", status_code=status.HTTP_201_CREATED)
+def create_collective_occurrence(
+    payload: CollectiveOccurrenceCreate,
+    current_user: User = Depends(require_roles("professor", "coordenacao", "admin")),
+    db: Session = Depends(get_db),
+):
+    """Registra ocorrência individualmente para estudantes explicitamente selecionados."""
+    period = _active_period(db, payload.period_id)
+    cfg = _alert_config(db)
+    try:
+        delta = validate_and_resolve_delta(
+            kind=payload.kind,
+            severity=payload.severity,
+            custom_delta=payload.points_delta,
+            category=payload.category,
+            auto_deduct_absence_allowed=cfg.auto_deduct_absence_allowed,
+            max_deduction_limit=cfg.max_deduction_limit,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    occurred_at = payload.occurred_at or datetime.now(timezone.utc)
+    if occurred_at.tzinfo is None:
+        occurred_at = occurred_at.replace(tzinfo=timezone.utc)
+
+    created_ids = []
+    for sid in set(payload.student_ids):
+        st = db.query(Student).filter(Student.id == sid).first()
+        if not st:
+            continue
+        score_row = get_or_create_period_score(db, st.id, period.id, initial_score=cfg.max_total_score)
+        occ = Occurrence(
+            student_id=st.id,
+            period_id=period.id,
+            teacher_id=current_user.id,
+            class_group=st.class_group,
+            occurred_at=occurred_at,
+            kind=payload.kind,
+            category=payload.category,
+            severity=payload.severity,
+            points_delta=delta,
+            score_before=score_row.current_score,
+            score_after=score_row.current_score,
+            description=payload.description.strip(),
+            status="ativa",
+        )
+        db.add(occ)
+        db.flush()
+        recalculate_student_period_score(db, st.id, period.id, max_score=cfg.max_total_score)
+        created_ids.append(occ.id)
+
+    log_audit(db, current_user, "CREATE_COLLECTIVE_OCCURRENCE", "occurrence", "batch", {"count": len(created_ids), "ids": created_ids})
+    db.commit()
+    return {"ok": True, "created_count": len(created_ids), "occurrence_ids": created_ids}
+
+
+@app.get("/api/dimensions/{student_id}")
+def get_student_dimensions(
+    student_id: int,
+    period_id: Optional[int] = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.role == "estudante" and current_user.student_id != student_id:
+        raise HTTPException(status_code=403, detail="Acesso restrito.")
+    period = _active_period(db, period_id)
+    cfg = _alert_config(db)
+    scores = {}
+    for key in DIMENSIONS_CATALOG:
+        row = (
+            db.query(StudentDimensionScore)
+            .filter(
+                StudentDimensionScore.student_id == student_id,
+                StudentDimensionScore.period_id == period.id,
+                StudentDimensionScore.dimension_key == key,
+            )
+            .first()
+        )
+        if not row:
+            row = StudentDimensionScore(
+                student_id=student_id,
+                period_id=period.id,
+                dimension_key=key,
+                score=cfg.max_total_score,
+            )
+            db.add(row)
+            db.flush()
+        scores[key] = {"label": DIMENSIONS_CATALOG[key]["label"], "score": row.score}
+
+    assessments = (
+        db.query(DimensionAssessment)
+        .filter(DimensionAssessment.student_id == student_id, DimensionAssessment.period_id == period.id)
+        .order_by(DimensionAssessment.created_at.desc())
+        .all()
+    )
+    db.commit()
+    return {
+        "indicators": scores,
+        "assessments": [
+            {
+                "id": a.id,
+                "dimension": a.dimension,
+                "dimension_label": DIMENSIONS_CATALOG.get(a.dimension, {}).get("label", a.dimension),
+                "competency": a.competency,
+                "observation": a.observation,
+                "evidence_note": a.evidence_note,
+                "points_delta": a.points_delta,
+                "teacher_name": a.teacher.name if a.teacher else "-",
+                "created_at": a.created_at.isoformat(),
+            }
+            for a in assessments
+        ],
+    }
+
+
+@app.post("/api/dimensions/assess", status_code=status.HTTP_201_CREATED)
+def create_dimension_assessment(
+    payload: DimensionAssessmentCreate,
+    current_user: User = Depends(require_roles("professor", "coordenacao", "admin")),
+    db: Session = Depends(get_db),
+):
+    if payload.dimension not in DIMENSIONS_CATALOG:
+        raise HTTPException(status_code=400, detail="Dimensão pedagógica inválida.")
+    period = _active_period(db, payload.period_id)
+    cfg = _alert_config(db)
+
+    row = (
+        db.query(StudentDimensionScore)
+        .filter(
+            StudentDimensionScore.student_id == payload.student_id,
+            StudentDimensionScore.period_id == period.id,
+            StudentDimensionScore.dimension_key == payload.dimension,
+        )
+        .first()
+    )
+    if not row:
+        row = StudentDimensionScore(
+            student_id=payload.student_id,
+            period_id=period.id,
+            dimension_key=payload.dimension,
+            score=cfg.max_total_score,
+        )
+        db.add(row)
+        db.flush()
+
+    row.score = round(max(0.0, min(cfg.max_total_score, row.score + payload.points_delta)), 2)
+    assess = DimensionAssessment(
+        student_id=payload.student_id,
+        period_id=period.id,
+        teacher_id=current_user.id,
+        dimension=payload.dimension,
+        competency=payload.competency.strip(),
+        observation=payload.observation.strip(),
+        evidence_note=payload.evidence_note.strip() if payload.evidence_note else None,
+        points_delta=payload.points_delta,
+    )
+    db.add(assess)
+    db.flush()
+    log_audit(db, current_user, "CREATE_DIMENSION_ASSESSMENT", "dimension_assessment", assess.id, {"dimension": payload.dimension, "new_score": row.score})
+    db.commit()
+    return {"id": assess.id, "dimension": payload.dimension, "new_score": row.score}
+
+
+@app.get("/api/pide")
+def list_pide(
+    student_id: Optional[int] = None,
+    period_id: Optional[int] = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    period = _active_period(db, period_id)
+    q = db.query(PidePlan).filter(PidePlan.period_id == period.id)
+    if current_user.role == "estudante":
+        q = q.filter(PidePlan.student_id == current_user.student_id)
+    elif student_id:
+        q = q.filter(PidePlan.student_id == student_id)
+    items = q.order_by(PidePlan.created_at.desc()).all()
+    return [
+        {
+            "id": p.id,
+            "student_id": p.student_id,
+            "student_name": p.student.full_name if p.student else "-",
+            "class_group": p.student.class_group if p.student else "-",
+            "descriptive_diagnosis": p.descriptive_diagnosis,
+            "strengths": p.strengths,
+            "development_areas": p.development_areas,
+            "short_term_objectives": p.short_term_objectives,
+            "measurable_goals": p.measurable_goals,
+            "strategies": p.strategies,
+            "responsible_parties": p.responsible_parties,
+            "review_deadline": p.review_deadline.isoformat() if p.review_deadline else None,
+            "evolution_log": p.evolution_log,
+            "status": p.status,
+            "created_at": p.created_at.isoformat(),
+        }
+        for p in items
+    ]
+
+
+@app.post("/api/pide", status_code=status.HTTP_201_CREATED)
+def create_pide(
+    payload: PidePlanCreate,
+    current_user: User = Depends(require_roles("professor", "coordenacao", "admin")),
+    db: Session = Depends(get_db),
+):
+    period = _active_period(db, payload.period_id)
+    plan = PidePlan(
+        student_id=payload.student_id,
+        period_id=period.id,
+        created_by_id=current_user.id,
+        **payload.model_dump(exclude={"student_id", "period_id"}),
+    )
+    db.add(plan)
+    db.flush()
+    log_audit(db, current_user, "CREATE_PIDE", "pide_plan", plan.id, {"student_id": payload.student_id})
+    db.commit()
+    return {"id": plan.id}
+
+
+@app.put("/api/pide/{plan_id}")
+def update_pide(
+    plan_id: int,
+    payload: PidePlanUpdate,
+    current_user: User = Depends(require_roles("professor", "coordenacao", "admin")),
+    db: Session = Depends(get_db),
+):
+    plan = db.query(PidePlan).filter(PidePlan.id == plan_id).first()
+    if not plan:
+        raise HTTPException(status_code=404, detail="PIDE não encontrado.")
+    for k, v in payload.model_dump(exclude_unset=True).items():
+        setattr(plan, k, v)
+    log_audit(db, current_user, "UPDATE_PIDE", "pide_plan", plan.id, payload.model_dump(exclude_unset=True))
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/mediations")
+def list_mediations(
+    period_id: Optional[int] = None,
+    current_user: User = Depends(require_roles("professor", "coordenacao", "admin")),
+    db: Session = Depends(get_db),
+):
+    period = _active_period(db, period_id)
+    items = db.query(RestorativeMediation).filter(RestorativeMediation.period_id == period.id).order_by(RestorativeMediation.created_at.desc()).all()
+    return [
+        {
+            "id": m.id,
+            "title": m.title,
+            "involved_student_ids": json.loads(m.involved_student_ids_json or "[]") if current_user.role in ("coordenacao", "admin") else [],
+            "situation_summary": m.situation_summary,
+            "accounts_and_listening": m.accounts_and_listening,
+            "analysis": m.analysis,
+            "mediation_proposal": m.mediation_proposal,
+            "commitments": m.commitments,
+            "followup_notes": m.followup_notes,
+            "safety_risk_flag": m.safety_risk_flag,
+            "step": m.step,
+            "status": m.status,
+            "created_at": m.created_at.isoformat(),
+        }
+        for m in items
+    ]
+
+
+@app.post("/api/mediations", status_code=status.HTTP_201_CREATED)
+def create_mediation(
+    payload: MediationCreate,
+    current_user: User = Depends(require_roles("professor", "coordenacao", "admin")),
+    db: Session = Depends(get_db),
+):
+    period = _active_period(db, payload.period_id)
+    m = RestorativeMediation(
+        period_id=period.id,
+        created_by_id=current_user.id,
+        title=payload.title.strip(),
+        involved_student_ids_json=json.dumps(payload.involved_student_ids),
+        situation_summary=payload.situation_summary.strip(),
+        safety_risk_flag=payload.safety_risk_flag,
+        step="registro",
+        status="protocolo_protecao" if payload.safety_risk_flag else "em_andamento",
+    )
+    db.add(m)
+    db.flush()
+    log_audit(db, current_user, "CREATE_MEDIATION", "restorative_mediation", m.id, {"safety_risk_flag": m.safety_risk_flag})
+    db.commit()
+    return {"id": m.id, "status": m.status}
+
+
+@app.put("/api/mediations/{mediation_id}")
+def update_mediation(
+    mediation_id: int,
+    payload: MediationUpdate,
+    current_user: User = Depends(require_roles("coordenacao", "admin")),
+    db: Session = Depends(get_db),
+):
+    m = db.query(RestorativeMediation).filter(RestorativeMediation.id == mediation_id).first()
+    if not m:
+        raise HTTPException(status_code=404, detail="Registro de mediação não encontrado.")
+    data = payload.model_dump(exclude_unset=True)
+    if m.safety_risk_flag and data.get("step") == "proposta_mediacao":
+        raise HTTPException(status_code=400, detail="Situações com risco/violência seguem protocolo de proteção institucional sem exigir mediação entre partes.")
+    for k, v in data.items():
+        setattr(m, k, v)
+    log_audit(db, current_user, "UPDATE_MEDIATION", "restorative_mediation", m.id, data)
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/recovery")
+def list_recovery_actions(
+    student_id: Optional[int] = None,
+    period_id: Optional[int] = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    period = _active_period(db, period_id)
+    q = db.query(RecoveryAction).filter(RecoveryAction.period_id == period.id)
+    if current_user.role == "estudante":
+        q = q.filter(RecoveryAction.student_id == current_user.student_id)
+    elif student_id:
+        q = q.filter(RecoveryAction.student_id == student_id)
+    items = q.order_by(RecoveryAction.created_at.desc()).all()
+    return [
+        {
+            "id": r.id,
+            "student_id": r.student_id,
+            "student_name": r.student.full_name if r.student else "-",
+            "action_type": r.action_type,
+            "description": r.description,
+            "points_reward": r.points_reward,
+            "status": r.status,
+            "created_at": r.created_at.isoformat(),
+        }
+        for r in items
+    ]
+
+
+@app.post("/api/recovery", status_code=status.HTTP_201_CREATED)
+def create_recovery_action(
+    payload: RecoveryActionCreate,
+    current_user: User = Depends(require_roles("professor", "coordenacao", "admin")),
+    db: Session = Depends(get_db),
+):
+    period = _active_period(db, payload.period_id)
+    rec = RecoveryAction(
+        student_id=payload.student_id,
+        period_id=period.id,
+        created_by_id=current_user.id,
+        action_type=payload.action_type,
+        description=payload.description.strip(),
+        points_reward=round(payload.points_reward, 2),
+        status="pendente",
+    )
+    db.add(rec)
+    db.flush()
+    log_audit(db, current_user, "CREATE_RECOVERY_ACTION", "recovery_action", rec.id, {"student_id": payload.student_id, "reward": rec.points_reward})
+    db.commit()
+    return {"id": rec.id}
+
+
+@app.post("/api/recovery/{action_id}/complete")
+def complete_recovery_action(
+    action_id: int,
+    current_user: User = Depends(require_roles("professor", "coordenacao", "admin")),
+    db: Session = Depends(get_db),
+):
+    rec = db.query(RecoveryAction).filter(RecoveryAction.id == action_id).first()
+    if not rec:
+        raise HTTPException(status_code=404, detail="Ação de recuperação não encontrada.")
+    if rec.status == "concluida":
+        raise HTTPException(status_code=400, detail="Ação já concluída.")
+
+    cfg = _alert_config(db)
+    rec.status = "concluida"
+    rec.completed_at = datetime.now(timezone.utc)
+
+    st = db.query(Student).filter(Student.id == rec.student_id).first()
+    occ = Occurrence(
+        student_id=rec.student_id,
+        period_id=rec.period_id,
+        teacher_id=current_user.id,
+        class_group=st.class_group if st else "-",
+        occurred_at=datetime.now(timezone.utc),
+        kind="positiva",
+        category="Colaboração e liderança",
+        severity=f"Recuperação: {rec.action_type}",
+        points_delta=rec.points_reward,
+        score_before=0.0,
+        score_after=0.0,
+        description=f"Recuperação pedagógica concluída: {rec.description}",
+        status="ativa",
+    )
+    db.add(occ)
+    db.flush()
+    new_score = recalculate_student_period_score(db, rec.student_id, rec.period_id, max_score=cfg.max_total_score)
+    log_audit(db, current_user, "COMPLETE_RECOVERY_ACTION", "recovery_action", rec.id, {"new_score": new_score})
+    db.commit()
+    return {"ok": True, "new_score": new_score}
+
+
+@app.get("/api/intelligence/insights")
+def get_intelligence_insights(
+    period_id: Optional[int] = None,
+    current_user: User = Depends(require_roles("professor", "coordenacao", "admin")),
+    db: Session = Depends(get_db),
+):
+    period = _active_period(db, period_id)
+    cfg = _alert_config(db)
+    return generate_pedagogical_insights(db, period.id, cfg)
+
+
+@app.post("/api/intelligence/assistant")
+def query_pedagogical_assistant(
+    payload: AssistantQueryRequest,
+    current_user: User = Depends(require_roles("professor", "coordenacao", "admin")),
+    db: Session = Depends(get_db),
+):
+    period = _active_period(db, payload.period_id)
+    cfg = _alert_config(db)
+    return assist_pedagogical_query(db, period.id, payload.student_id, payload.task, cfg)
+
+
+@app.get("/api/governance/consents")
+def list_governance_consents(
+    current_user: User = Depends(require_roles("admin", "coordenacao")),
+    db: Session = Depends(get_db),
+):
+    items = db.query(GovernanceConsent).order_by(GovernanceConsent.recorded_at.desc()).all()
+    return {
+        "policy": {
+            "frameworks": ["LGPD (Lei 13.709/2018)", "ECA (Lei 8.069/1990)", "LDB (Lei 9.394/1996)", "BNCC"],
+            "default_retention_days": 1825,
+            "behavioral_separation": "Pontuação comportamental nunca determina aprovação, reprovação ou nota curricular.",
+        },
+        "consents": [
+            {
+                "id": c.id,
+                "student_id": c.student_id,
+                "guardian_name": c.guardian_name,
+                "purpose": c.purpose,
+                "granted": c.granted,
+                "retention_days": c.retention_days,
+                "recorded_at": c.recorded_at.isoformat(),
+            }
+            for c in items
+        ],
+    }
+
+
+@app.post("/api/governance/consents", status_code=status.HTTP_201_CREATED)
+def create_governance_consent(
+    payload: GovernanceConsentCreate,
+    current_user: User = Depends(require_roles("admin", "coordenacao")),
+    db: Session = Depends(get_db),
+):
+    c = GovernanceConsent(**payload.model_dump(), recorded_by_id=current_user.id)
+    db.add(c)
+    db.flush()
+    log_audit(db, current_user, "RECORD_CONSENT", "governance_consent", c.id, {"guardian": c.guardian_name, "granted": c.granted})
+    db.commit()
+    return {"id": c.id}

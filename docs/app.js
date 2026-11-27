@@ -94,6 +94,30 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("#modal-close").addEventListener("click", closeModal);
   $("#menu-toggle").addEventListener("click", () => $("#sidebar").classList.toggle("open"));
 
+  const themeBtn = $("#theme-toggle-btn");
+  if (themeBtn) {
+    const savedTheme = localStorage.getItem("nexus_theme") || "light";
+    if (savedTheme === "dark") {
+      document.documentElement.setAttribute("data-theme", "dark");
+      themeBtn.textContent = "☀️";
+    }
+    themeBtn.addEventListener("click", () => {
+      const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+      document.documentElement.setAttribute("data-theme", isDark ? "light" : "dark");
+      localStorage.setItem("nexus_theme", isDark ? "light" : "dark");
+      themeBtn.textContent = isDark ? "🌙" : "☀️";
+    });
+  }
+
+  const gSearch = $("#global-search-input");
+  if (gSearch) {
+    gSearch.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && state.user && state.user.role !== "estudante") {
+        navigate("estudantes", gSearch.value.trim());
+      }
+    });
+  }
+
   $("#open-register-btn").addEventListener("click", () => {
     openModal(
       "Cadastro de Acesso",
@@ -202,19 +226,23 @@ function buildNav() {
   const role = state.user.role;
   const items = [];
   if (role !== "estudante") {
-    items.push({ id: "dashboard", label: "Painel do Professor" });
-    items.push({ id: "registrar", label: "Registrar Ocorrência" });
+    items.push({ id: "dashboard", label: "Visão geral" });
     items.push({ id: "estudantes", label: "Estudantes" });
+    items.push({ id: "registrar", label: "Anotações & Ocorrências" });
+    items.push({ id: "desenvolvimento", label: "Desenvolvimento (PIDE)" });
+    items.push({ id: "mediacao", label: "Mediação Restaurativa" });
+    items.push({ id: "inteligencia", label: "Inteligência Pedagógica" });
   } else {
-    items.push({ id: "meu-perfil", label: "Meu Perfil Pedagógico" });
+    items.push({ id: "meu-perfil", label: "Meu Desenvolvimento" });
+    items.push({ id: "desenvolvimento", label: "Meu PIDE e Recuperação" });
   }
   if (role === "coordenacao" || role === "admin") {
-    items.push({ id: "coordenacao", label: "Painel da Coordenação" });
+    items.push({ id: "coordenacao", label: "Coordenação & Turmas" });
     items.push({ id: "intervencoes", label: "Planos de Intervenção" });
   }
-  items.push({ id: "relatorios", label: "Relatórios (PDF / Excel)" });
+  items.push({ id: "relatorios", label: "Relatórios" });
   if (role === "admin" || role === "coordenacao") {
-    items.push({ id: "auditoria", label: "Segurança e Auditoria" });
+    items.push({ id: "auditoria", label: "Configurações & LGPD" });
   }
 
   const nav = $("#nav-menu");
@@ -233,23 +261,29 @@ function navigate(tab, extra = null) {
   document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
 
   const titles = {
-    dashboard: "Painel do Professor",
-    registrar: "Registro de Ocorrência / Reconhecimento",
-    estudantes: "Cadastro e Pesquisa de Estudantes",
-    "perfil-estudante": "Perfil Individual do Estudante",
-    "meu-perfil": "Meu Acompanhamento Pedagógico",
-    coordenacao: "Painel da Coordenação",
+    dashboard: "Visão Geral — NEXUS EDU",
+    registrar: "Anotações, Ocorrências e Reconhecimentos",
+    estudantes: "Estudantes",
+    "perfil-estudante": "Painel de Desenvolvimento do Estudante",
+    "meu-perfil": "Meu Desenvolvimento Pedagógico",
+    desenvolvimento: "PIDE, Indicadores e Recuperação Pedagógica",
+    mediacao: "Mediação e Justiça Restaurativa",
+    inteligencia: "Inteligência Pedagógica & Assistente IA",
+    coordenacao: "Centro de Inteligência da Coordenação",
     intervencoes: "Planos de Intervenção Pedagógica",
-    relatorios: "Relatórios em PDF e Excel",
-    auditoria: "Segurança, Alertas e Auditoria (LGPD)",
+    relatorios: "Relatórios Avançados (PDF / Excel)",
+    auditoria: "Configurações, Governança LGPD e Auditoria",
   };
-  $("#page-title").textContent = titles[tab] || "Sistema Pedagógico";
+  $("#page-title").textContent = titles[tab] || "NEXUS EDU";
 
   if (tab === "dashboard") renderTeacherDashboard();
   else if (tab === "registrar") renderOccurrenceForm();
-  else if (tab === "estudantes") renderStudentsPage();
+  else if (tab === "estudantes") renderStudentsPage(extra);
   else if (tab === "perfil-estudante") renderStudentProfile(extra);
   else if (tab === "meu-perfil") renderStudentProfile(state.user.student_id);
+  else if (tab === "desenvolvimento") renderDevelopmentPage();
+  else if (tab === "mediacao") renderMediationPage();
+  else if (tab === "inteligencia") renderIntelligencePage();
   else if (tab === "coordenacao") renderCoordinationDashboard();
   else if (tab === "intervencoes") renderInterventionsPage();
   else if (tab === "relatorios") renderReportsPage();
@@ -557,7 +591,7 @@ async function renderOccurrenceForm() {
 // ---------------------------------------------------------------------------
 // Estudantes & Perfil Individual
 // ---------------------------------------------------------------------------
-async function renderStudentsPage() {
+async function renderStudentsPage(initialQuery = "") {
   $("#main-content").innerHTML = `
     <div class="card">
       <div class="card-header">
@@ -570,7 +604,7 @@ async function renderStudentsPage() {
       <div class="filters-bar">
         <div>
           <label>Pesquisa instantânea (Nome, Matrícula ou Turma)</label>
-          <input id="st-search" type="search" placeholder="Digite para pesquisar..." />
+          <input id="st-search" type="search" value="${initialQuery || ""}" placeholder="Digite para pesquisar..." />
         </div>
         <div>
           <label>Turma</label>
@@ -1332,3 +1366,310 @@ window.toggleUserActive = async (id) => {
   showToast("Status do usuário atualizado.");
   renderAuditAndAdminPage();
 };
+
+// ---------------------------------------------------------------------------
+// NEXUS EDU: PIDE, 4 Indicadores, Recuperação, Mediação e Inteligência
+// ---------------------------------------------------------------------------
+async function renderDevelopmentPage() {
+  const isStudent = state.user.role === "estudante";
+  const [students, pides, recoveries] = await Promise.all([
+    api(`/api/students?period_id=${state.periodId}`),
+    api(`/api/pide?period_id=${state.periodId}`),
+    api(`/api/recovery?period_id=${state.periodId}`),
+  ]);
+  const selectedSid = isStudent ? state.user.student_id : (students[0]?.id || null);
+  const dims = selectedSid ? await api(`/api/dimensions/${selectedSid}?period_id=${state.periodId}`) : { indicators: {}, assessments: [] };
+
+  $("#main-content").innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <h3 class="card-title">4 Indicadores Independentes de Desenvolvimento</h3>
+        ${!isStudent ? `<button id="btn-new-assess" class="btn btn-primary btn-sm">+ Registrar Avaliação Formativa</button>` : ""}
+      </div>
+      <div class="kpi-grid">
+        ${Object.entries(dims.indicators).map(([k, v]) => `
+          <div class="kpi-card positive">
+            <div class="kpi-label">${v.label}</div>
+            <div class="kpi-value">${Number(v.score).toFixed(2)}</div>
+          </div>
+        `).join("")}
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">PIDE — Plano Individual de Desenvolvimento</h3>
+          ${!isStudent ? `<button id="btn-new-pide" class="btn btn-primary btn-sm">+ Novo PIDE</button>` : ""}
+        </div>
+        ${pides.length ? pides.map((p) => `
+          <div class="alert-box info">
+            <strong>${p.student_name}</strong> (${p.class_group}) — <span class="badge badge-info">${p.status}</span><br>
+            <small><strong>Diagnóstico:</strong> ${p.descriptive_diagnosis}</small><br>
+            <small><strong>Pontos Fortes:</strong> ${p.strengths}</small><br>
+            <small><strong>Metas Mensuráveis:</strong> ${p.measurable_goals}</small><br>
+            <small><strong>Responsáveis:</strong> ${p.responsible_parties}</small>
+          </div>
+        `).join("") : "<p>Nenhum PIDE registrado neste período.</p>"}
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">Sistema de Recuperação Pedagógica</h3>
+          ${!isStudent ? `<button id="btn-new-rec" class="btn btn-success btn-sm">+ Nova Ação Educativa</button>` : ""}
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Estudante</th><th>Ação</th><th>Bônus</th><th>Status</th><th></th></tr></thead>
+            <tbody>
+              ${recoveries.length ? recoveries.map((r) => `
+                <tr>
+                  <td><strong>${r.student_name}</strong><br><small>${r.description}</small></td>
+                  <td>${r.action_type}</td>
+                  <td>+${r.points_reward.toFixed(2)}</td>
+                  <td><span class="badge ${r.status === "concluida" ? "badge-success" : "badge-warning"}">${r.status}</span></td>
+                  <td>${!isStudent && r.status !== "concluida" ? `<button class="btn btn-success btn-sm" onclick="completeRecovery(${r.id})">Concluir</button>` : ""}</td>
+                </tr>
+              `).join("") : `<tr><td colspan="5">Nenhuma ação de recuperação cadastrada.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
+
+  if (!isStudent && $("#btn-new-pide")) {
+    $("#btn-new-pide").addEventListener("click", () => {
+      openModal(
+        "Novo PIDE — Plano Individual de Desenvolvimento",
+        `
+          <label>Estudante</label>
+          <select id="pide-st">${students.map((s) => `<option value="${s.id}">${s.full_name} (${s.class_group})</option>`).join("")}</select>
+          <label>Diagnóstico Pedagógico Descritivo</label><textarea id="pide-diag" rows="2" required></textarea>
+          <label>Pontos Fortes</label><input id="pide-str" required />
+          <label>Aspectos a Desenvolver</label><input id="pide-dev" required />
+          <label>Objetivos de Curto Prazo</label><input id="pide-obj" required />
+          <label>Metas Mensuráveis</label><input id="pide-goal" required />
+          <label>Estratégias de Acompanhamento</label><input id="pide-strat" required />
+          <label>Responsáveis pelo Acompanhamento</label><input id="pide-resp" value="Coordenação e Professores" required />
+        `,
+        `<button class="btn btn-outline" onclick="closeModal()">Cancelar</button><button id="pide-save" class="btn btn-primary" style="margin-top:0;">Salvar PIDE</button>`
+      );
+      $("#pide-save").addEventListener("click", async () => {
+        try {
+          await api("/api/pide", {
+            method: "POST",
+            body: JSON.stringify({
+              student_id: Number($("#pide-st").value),
+              period_id: state.periodId,
+              descriptive_diagnosis: $("#pide-diag").value,
+              strengths: $("#pide-str").value,
+              development_areas: $("#pide-dev").value,
+              short_term_objectives: $("#pide-obj").value,
+              measurable_goals: $("#pide-goal").value,
+              strategies: $("#pide-strat").value,
+              responsible_parties: $("#pide-resp").value,
+            }),
+          });
+          closeModal();
+          showToast("PIDE criado com sucesso!");
+          renderDevelopmentPage();
+        } catch (err) { alert(err.message); }
+      });
+    });
+  }
+
+  if (!isStudent && $("#btn-new-rec")) {
+    $("#btn-new-rec").addEventListener("click", () => {
+      const types = state.meta.recovery_action_types || [];
+      openModal(
+        "Nova Ação de Recuperação Pedagógica",
+        `
+          <label>Estudante</label>
+          <select id="rec-st">${students.map((s) => `<option value="${s.id}">${s.full_name}</option>`).join("")}</select>
+          <label>Tipo de Ação Educativa</label>
+          <select id="rec-type">${types.map((t) => `<option value="${t.label}">${t.label} (+${t.default_reward.toFixed(2)})</option>`).join("")}</select>
+          <label>Descrição da Atividade (transparente e construtiva)</label>
+          <textarea id="rec-desc" rows="2" required></textarea>
+          <label>Pontuação de Recuperação</label>
+          <input id="rec-pts" type="number" step="0.25" min="0.25" max="2" value="0.50" />
+        `,
+        `<button class="btn btn-outline" onclick="closeModal()">Cancelar</button><button id="rec-save" class="btn btn-success">Criar Ação</button>`
+      );
+      $("#rec-save").addEventListener("click", async () => {
+        try {
+          await api("/api/recovery", {
+            method: "POST",
+            body: JSON.stringify({
+              student_id: Number($("#rec-st").value),
+              period_id: state.periodId,
+              action_type: $("#rec-type").value,
+              description: $("#rec-desc").value,
+              points_reward: Number($("#rec-pts").value),
+            }),
+          });
+          closeModal();
+          showToast("Ação de recuperação registrada!");
+          renderDevelopmentPage();
+        } catch (err) { alert(err.message); }
+      });
+    });
+  }
+
+  if (!isStudent && $("#btn-new-assess")) {
+    $("#btn-new-assess").addEventListener("click", () => {
+      const dimsCat = state.meta.dimensions_catalog || {};
+      openModal(
+        "Registro Formativo nas 6 Dimensões",
+        `
+          <label>Estudante</label>
+          <select id="dim-st">${students.map((s) => `<option value="${s.id}">${s.full_name}</option>`).join("")}</select>
+          <label>Dimensão Pedagógica</label>
+          <select id="dim-key">${Object.entries(dimsCat).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join("")}</select>
+          <label>Competência Observada (BNCC/CASEL)</label>
+          <input id="dim-comp" placeholder="Ex: Empatia, Resolução de problemas, Iniciativa" required />
+          <label>Observação Pedagógica Descritiva</label>
+          <textarea id="dim-obs" rows="2" required></textarea>
+          <label>Variação no Indicador (-2,00 a +2,00)</label>
+          <input id="dim-delta" type="number" step="0.25" min="-2" max="2" value="0.25" />
+        `,
+        `<button class="btn btn-outline" onclick="closeModal()">Cancelar</button><button id="dim-save" class="btn btn-primary" style="margin-top:0;">Salvar Registro</button>`
+      );
+      $("#dim-save").addEventListener("click", async () => {
+        try {
+          await api("/api/dimensions/assess", {
+            method: "POST",
+            body: JSON.stringify({
+              student_id: Number($("#dim-st").value),
+              period_id: state.periodId,
+              dimension: $("#dim-key").value,
+              competency: $("#dim-comp").value,
+              observation: $("#dim-obs").value,
+              points_delta: Number($("#dim-delta").value),
+            }),
+          });
+          closeModal();
+          showToast("Indicador atualizado!");
+          renderDevelopmentPage();
+        } catch (err) { alert(err.message); }
+      });
+    });
+  }
+}
+
+window.completeRecovery = async (id) => {
+  await api(`/api/recovery/${id}/complete`, { method: "POST" });
+  showToast("Recuperação concluída e pontos creditados!");
+  renderDevelopmentPage();
+};
+
+async function renderMediationPage() {
+  const items = await api(`/api/mediations?period_id=${state.periodId}`);
+  $("#main-content").innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <h3 class="card-title">Mediação e Justiça Restaurativa (Acesso Restrito)</h3>
+        <button id="btn-new-med" class="btn btn-primary btn-sm">+ Registrar Situação</button>
+      </div>
+      <div class="alert-box info">
+        Proteção de identidade ativa: situações com risco ou violência seguem protocolo de proteção institucional sem exigir mediação entre as partes.
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Título / Situação</th><th>Etapa</th><th>Protocolo</th><th>Status</th></tr></thead>
+          <tbody>
+            ${items.length ? items.map((m) => `
+              <tr>
+                <td><strong>${m.title}</strong><br><small>${m.situation_summary}</small></td>
+                <td><span class="badge badge-info">${m.step}</span></td>
+                <td>${m.safety_risk_flag ? '<span class="badge badge-danger">Risco / Proteção</span>' : '<span class="badge badge-success">Mediação Segura</span>'}</td>
+                <td><span class="badge badge-muted">${m.status}</span></td>
+              </tr>
+            `).join("") : `<tr><td colspan="4">Nenhum registro restaurativo no período.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+  $("#btn-new-med").addEventListener("click", () => {
+    openModal(
+      "Registrar Situação — Mediação e Justiça Restaurativa",
+      `
+        <label>Título da Situação</label><input id="med-title" required />
+        <label>Resumo dos Fatos (sigiloso)</label><textarea id="med-sum" rows="3" required></textarea>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <input id="med-risk" type="checkbox" style="width:auto;" /> Envolve violência ou risco (ativar protocolo de proteção sem mediação entre partes)
+        </label>
+      `,
+      `<button class="btn btn-outline" onclick="closeModal()">Cancelar</button><button id="med-save" class="btn btn-primary" style="margin-top:0;">Registrar</button>`
+    );
+    $("#med-save").addEventListener("click", async () => {
+      try {
+        await api("/api/mediations", {
+          method: "POST",
+          body: JSON.stringify({
+            period_id: state.periodId,
+            title: $("#med-title").value,
+            situation_summary: $("#med-sum").value,
+            safety_risk_flag: $("#med-risk").checked,
+          }),
+        });
+        closeModal();
+        showToast("Situação registrada com proteção de dados.");
+        renderMediationPage();
+      } catch (err) { alert(err.message); }
+    });
+  });
+}
+
+async function renderIntelligencePage() {
+  const [data, students] = await Promise.all([
+    api(`/api/intelligence/insights?period_id=${state.periodId}`),
+    api(`/api/students?period_id=${state.periodId}`),
+  ]);
+  $("#main-content").innerHTML = `
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header"><h3 class="card-title">Assistente Pedagógico Explicável (IA)</h3></div>
+        <p style="font-size:13px;color:var(--muted);margin-top:0;">${data.disclaimer}</p>
+        <label>Estudante (opcional)</label>
+        <select id="ai-st">
+          <option value="">Visão Geral da Escola</option>
+          ${students.map((s) => `<option value="${s.id}">${s.full_name} (${s.class_group})</option>`).join("")}
+        </select>
+        <label>Objetivo da Análise</label>
+        <select id="ai-task">
+          <option value="resumo">Resumir histórico de acompanhamento</option>
+          <option value="pide">Gerar rascunho de PIDE</option>
+          <option value="reuniao">Preparar pauta de reunião pedagógica</option>
+        </select>
+        <button id="ai-run" class="btn btn-primary">Gerar Recomendação Explicável</button>
+        <div id="ai-output" class="alert-box info hidden" style="white-space:pre-line;margin-top:12px;"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><h3 class="card-title">Padrões Identificados (${data.total_insights})</h3></div>
+        ${data.insights.length ? data.insights.map((ins) => `
+          <div class="alert-box ${ins.priority === "alta" ? "danger" : ins.priority === "positiva" ? "info" : "warning"}">
+            <strong>${ins.student_name}</strong> — ${ins.title}<br>
+            <small>${ins.explanation}</small><br>
+            <small><strong>Recomendação:</strong> ${ins.recommendation}</small>
+          </div>
+        `).join("") : "<p>Nenhum padrão crítico identificado no momento.</p>"}
+      </div>
+    </div>
+  `;
+  $("#ai-run").addEventListener("click", async () => {
+    const res = await api("/api/intelligence/assistant", {
+      method: "POST",
+      body: JSON.stringify({
+        period_id: state.periodId,
+        student_id: $("#ai-st").value ? Number($("#ai-st").value) : null,
+        task: $("#ai-task").value,
+      }),
+    });
+    const out = $("#ai-output");
+    out.innerHTML = `<strong>${res.title}</strong>\n\n${res.content}`;
+    out.classList.remove("hidden");
+  });
+}

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#1e3a5f" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <title>Sistema de Controle Pedagógico e Acompanhamento Comportamental</title>
+  <title>NEXUS EDU — Inteligência e Desenvolvimento Pedagógico</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
@@ -22,9 +22,9 @@
   <!-- Tela de Login -->
   <div id="login-view" class="login-wrapper">
     <div class="login-card">
-      <div class="brand-badge">Acompanhamento Pedagógico • Web</div>
-      <h1>Sistema de Controle Pedagógico</h1>
-      <p class="subtitle">Acompanhamento comportamental, socioemocional e diálogo educativo.</p>
+      <div class="brand-badge">NEXUS EDU • Web & Android</div>
+      <h1>Inteligência e Desenvolvimento Pedagógico</h1>
+      <p class="subtitle">Plataforma de acompanhamento integral, socioemocional e restaurativo.</p>
 
       <form id="login-form">
         <label for="login-email">E-mail institucional</label>
@@ -50,9 +50,9 @@
   <div id="app-shell" class="app-shell hidden">
     <aside id="sidebar" class="sidebar">
       <div class="sidebar-header">
-        <div class="logo-mark">SP</div>
+        <div class="logo-mark">NX</div>
         <div>
-          <div class="logo-title">Controle Pedagógico</div>
+          <div class="logo-title">NEXUS EDU</div>
           <div class="logo-sub" id="active-period-label">Período ativo</div>
         </div>
       </div>
@@ -72,9 +72,11 @@
       <header class="topbar">
         <button id="menu-toggle" class="btn btn-outline btn-sm mobile-only" aria-label="Abrir menu">☰ Menu</button>
         <h2 id="page-title">Painel</h2>
-        <div class="topbar-actions">
+        <div class="topbar-actions" style="flex-wrap:wrap;">
+          <input id="global-search-input" type="search" placeholder="Pesquisar estudante..." style="width:165px;" aria-label="Pesquisa global" />
           <button id="install-android-btn" class="btn btn-outline btn-sm hidden">📲 Instalar App Android</button>
           <select id="global-period-select" aria-label="Selecionar período avaliativo"></select>
+          <button id="theme-toggle-btn" class="btn btn-outline btn-sm" title="Alternar modo claro/escuro" aria-label="Alternar tema">🌙</button>
         </div>
       </header>
 
