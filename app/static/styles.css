@@ -75,9 +75,6 @@ input:focus, select:focus, textarea:focus {
   border-color: var(--blue);
 }
 
-.demo-accounts { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
-.demo-title { font-size: 12px; color: var(--muted); margin: 0 0 8px; }
-.demo-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .lgpd-note { margin-top: 16px; font-size: 12px; color: var(--muted); text-align: center; }
 
 /* Buttons */
