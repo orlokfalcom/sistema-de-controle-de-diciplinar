@@ -100,8 +100,9 @@ class AlertConfigUpdate(BaseModel):
     acompanhamento_max: float = Field(..., ge=0, le=10)
     intervencao_min: float = Field(..., ge=0, le=10)
     intervencao_max: float = Field(..., ge=0, le=10)
-    coordenacao_below: float = Field(..., ge=0, le=10)
-    max_deduction_limit: float = Field(2.0, gt=0, le=10)
+    coordenacao_below: float = Field(..., ge=0, le=1000)
+    max_deduction_limit: float = Field(2.0, gt=0, le=1000)
+    max_total_score: float = Field(10.0, gt=0, le=1000)
     auto_deduct_absence_allowed: bool = False
 
 

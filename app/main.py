@@ -79,6 +79,9 @@ async def lifespan(_app: FastAPI):
         if "max_deduction_limit" not in cols:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE alert_configs ADD COLUMN max_deduction_limit FLOAT DEFAULT 2.0 NOT NULL"))
+        if "max_total_score" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE alert_configs ADD COLUMN max_total_score FLOAT DEFAULT 10.0 NOT NULL"))
     db = SessionLocal()
     try:
         seed_demo_data(db)
@@ -303,6 +306,7 @@ def get_meta(current_user: User = Depends(get_current_user), db: Session = Depen
             "intervencao_max": cfg.intervencao_max,
             "coordenacao_below": cfg.coordenacao_below,
             "max_deduction_limit": cfg.max_deduction_limit,
+            "max_total_score": cfg.max_total_score,
             "auto_deduct_absence_allowed": cfg.auto_deduct_absence_allowed,
         },
         "pedagogical_notice": (
@@ -360,12 +364,26 @@ def update_alert_config(
             status_code=403,
             detail="Apenas o perfil Administrador pode alterar o valor máximo de desconto por ocorrência.",
         )
+    if current_user.role != "admin" and round(payload.max_total_score, 2) != round(cfg.max_total_score, 2):
+        raise HTTPException(
+            status_code=403,
+            detail="Apenas o perfil Administrador pode alterar a pontuação máxima total.",
+        )
+    old_max_total = cfg.max_total_score
     for k, v in payload.model_dump().items():
         setattr(cfg, k, v)
     cfg.updated_by_id = current_user.id
+    if round(old_max_total, 2) != round(cfg.max_total_score, 2):
+        for p in db.query(AcademicPeriod).all():
+            for st in db.query(Student).all():
+                recalculate_student_period_score(db, st.id, p.id, max_score=cfg.max_total_score)
     log_audit(db, current_user, "UPDATE_ALERT_CONFIG", "alert_config", cfg.id, payload.model_dump())
     db.commit()
-    return {"ok": True, "negative_severities": compute_severity_distribution(cfg.max_deduction_limit)}
+    return {
+        "ok": True,
+        "max_total_score": cfg.max_total_score,
+        "negative_severities": compute_severity_distribution(cfg.max_deduction_limit),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -597,7 +615,7 @@ def get_student_profile(
 
     period = _active_period(db, period_id)
     cfg = _alert_config(db)
-    score_row = get_or_create_period_score(db, st.id, period.id)
+    score_row = get_or_create_period_score(db, st.id, period.id, initial_score=cfg.max_total_score)
     alert = classify_alert(score_row.current_score, cfg)
 
     occurrences = (
@@ -607,7 +625,7 @@ def get_student_profile(
         .all()
     )
 
-    evolution = [{"label": "Início do período", "score": 10.0, "date": period.start_date.isoformat()}]
+    evolution = [{"label": "Início do período", "score": cfg.max_total_score, "date": period.start_date.isoformat()}]
     for occ in occurrences:
         if occ.status != "anulada":
             evolution.append(
@@ -730,7 +748,7 @@ def create_occurrence(
     if occurred_at.tzinfo is None:
         occurred_at = occurred_at.replace(tzinfo=timezone.utc)
 
-    score_row = get_or_create_period_score(db, student.id, period.id)
+    score_row = get_or_create_period_score(db, student.id, period.id, initial_score=cfg.max_total_score)
     occ = Occurrence(
         student_id=student.id,
         period_id=period.id,
@@ -748,7 +766,7 @@ def create_occurrence(
     )
     db.add(occ)
     db.flush()
-    new_score = recalculate_student_period_score(db, student.id, period.id)
+    new_score = recalculate_student_period_score(db, student.id, period.id, max_score=cfg.max_total_score)
     db.refresh(occ)
 
     log_audit(
@@ -862,7 +880,7 @@ def update_occurrence(
             raise HTTPException(status_code=400, detail="Justificativa deve ter ao menos 10 caracteres.")
         occ.description = payload.description.strip()
 
-    recalculate_student_period_score(db, occ.student_id, occ.period_id)
+    recalculate_student_period_score(db, occ.student_id, occ.period_id, max_score=cfg.max_total_score)
     log_audit(
         db,
         current_user,
@@ -924,7 +942,7 @@ def review_occurrence(
     else:
         raise HTTPException(status_code=400, detail="Ação de revisão inválida.")
 
-    recalculate_student_period_score(db, occ.student_id, occ.period_id)
+    recalculate_student_period_score(db, occ.student_id, occ.period_id, max_score=cfg.max_total_score)
     log_audit(
         db,
         current_user,
@@ -1009,10 +1027,10 @@ def teacher_dashboard(
     alert_counts = {"regular": 0, "preventiva": 0, "acompanhamento": 0, "intervencao": 0, "coordenacao": 0}
 
     for st in students:
-        score = get_or_create_period_score(db, st.id, period.id).current_score
+        score = get_or_create_period_score(db, st.id, period.id, initial_score=cfg.max_total_score).current_score
         alert = classify_alert(score, cfg)
         alert_counts[alert["level"]] = alert_counts.get(alert["level"], 0) + 1
-        if score >= 10.0:
+        if score >= cfg.max_total_score:
             max_score_count += 1
         else:
             reduced_score_count += 1

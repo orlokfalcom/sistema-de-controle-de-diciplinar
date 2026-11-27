@@ -40,11 +40,12 @@
     return out;
   }
 
-  function clamp(val) {
-    return Math.round(Math.max(0, Math.min(10, val)) * 100) / 100;
+  function clamp(val, maxTotal = 10) {
+    return Math.round(Math.max(0, Math.min(maxTotal, val)) * 100) / 100;
   }
 
   function classifyAlert(score, cfg) {
+    const maxTotal = cfg.max_total_score ?? 10.0;
     if (score < cfg.coordenacao_below) {
       return { level: "coordenacao", label: "Encaminhamento para análise da coordenação", color: "danger", needs_attention: true };
     }
@@ -57,7 +58,7 @@
     if (score >= cfg.preventiva_min && score <= cfg.preventiva_max) {
       return { level: "preventiva", label: "Atenção preventiva", color: "info", needs_attention: true };
     }
-    return { level: "regular", label: score < 10 ? "Adequado" : "Pontuação máxima", color: "success", needs_attention: false };
+    return { level: "regular", label: score < maxTotal ? "Adequado" : "Pontuação máxima", color: "success", needs_attention: false };
   }
 
   function seedDb() {
@@ -79,6 +80,7 @@
         intervencao_max: 5.99,
         coordenacao_below: 4.0,
         max_deduction_limit: 2.0,
+        max_total_score: 10.0,
         auto_deduct_absence_allowed: false,
       },
       users: [
@@ -154,6 +156,7 @@
   }
 
   function recalcAll(db) {
+    const maxTotal = (db.alert_config && db.alert_config.max_total_score) || 10.0;
     const grouped = {};
     for (const o of db.occurrences) {
       const key = `${o.student_id}_${o.period_id}`;
@@ -161,7 +164,7 @@
     }
     for (const list of Object.values(grouped)) {
       list.sort((a, b) => new Date(a.occurred_at) - new Date(b.occurred_at) || a.id - b.id);
-      let score = 10.0;
+      let score = maxTotal;
       for (const o of list) {
         if (o.status === "anulada") {
           o.score_before = score;
@@ -169,17 +172,18 @@
           continue;
         }
         o.score_before = score;
-        score = clamp(score + o.points_delta);
+        score = clamp(score + o.points_delta, maxTotal);
         o.score_after = score;
       }
     }
   }
 
   function getStudentScore(db, studentId, periodId) {
+    const maxTotal = (db.alert_config && db.alert_config.max_total_score) || 10.0;
     const list = db.occurrences
       .filter((o) => o.student_id === studentId && o.period_id === periodId && o.status !== "anulada")
       .sort((a, b) => new Date(a.occurred_at) - new Date(b.occurred_at) || a.id - b.id);
-    if (!list.length) return 10.0;
+    if (!list.length) return maxTotal;
     return list[list.length - 1].score_after;
   }
 
@@ -344,10 +348,14 @@
         if (user.role !== "admin" && Number(body.max_deduction_limit) !== Number(db.alert_config.max_deduction_limit)) {
           throw new Error("Apenas o Administrador pode alterar o teto máximo de desconto.");
         }
+        if (user.role !== "admin" && Number(body.max_total_score) !== Number(db.alert_config.max_total_score ?? 10)) {
+          throw new Error("Apenas o Administrador pode alterar a pontuação máxima total.");
+        }
         db.alert_config = { ...db.alert_config, ...body };
+        recalcAll(db);
         audit(db, user, "UPDATE_ALERT_CONFIG", "alert_config", 1, body);
         saveDb(db);
-        return { ok: true, negative_severities: computeSeverities(db.alert_config.max_deduction_limit) };
+        return { ok: true, max_total_score: db.alert_config.max_total_score, negative_severities: computeSeverities(db.alert_config.max_deduction_limit) };
       }
 
       if (path === "/api/students" && method === "GET") {
@@ -415,7 +423,7 @@
         const occs = db.occurrences
           .filter((o) => o.student_id === sid && o.period_id === p.id)
           .sort((a, b) => new Date(a.occurred_at) - new Date(b.occurred_at));
-        const evo = [{ label: "Início", score: 10.0, date: p.start_date }];
+        const evo = [{ label: "Início", score: (db.alert_config && db.alert_config.max_total_score) || 10.0, date: p.start_date }];
         occs.filter((o) => o.status !== "anulada").forEach((o) => {
           evo.push({ label: o.severity, score: o.score_after, date: new Date(o.occurred_at).toLocaleDateString("pt-BR") });
         });
@@ -519,7 +527,7 @@
           const sc = getStudentScore(db, s.id, p.id);
           const al = classifyAlert(sc, db.alert_config);
           dist[al.level]++;
-          if (sc >= 10) maxC++; else redC++;
+          if (sc >= ((db.alert_config && db.alert_config.max_total_score) || 10.0)) maxC++; else redC++;
           if (al.needs_attention) attn.push({ ...s, current_score: sc, alert: al });
         });
         let occs = db.occurrences.filter((o) => o.period_id === p.id && o.status !== "anulada");

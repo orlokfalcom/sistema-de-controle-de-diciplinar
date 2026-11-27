@@ -59,6 +59,7 @@ class AlertConfig(Base):
     intervencao_max = Column(Float, default=5.99, nullable=False)
     coordenacao_below = Column(Float, default=4.0, nullable=False)
     max_deduction_limit = Column(Float, default=2.0, nullable=False)
+    max_total_score = Column(Float, default=10.0, nullable=False)
     auto_deduct_absence_allowed = Column(Boolean, default=False, nullable=False)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
     updated_by_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)

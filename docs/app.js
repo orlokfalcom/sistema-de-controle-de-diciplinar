@@ -294,7 +294,7 @@ async function renderTeacherDashboard() {
     $("#teacher-dash-body").innerHTML = `
       <div class="kpi-grid">
         <div class="kpi-card"><div class="kpi-label">Total de Estudantes</div><div class="kpi-value">${d.total_students}</div></div>
-        <div class="kpi-card positive"><div class="kpi-label">Pontuação Máxima (10,00)</div><div class="kpi-value">${d.max_score_students}</div></div>
+        <div class="kpi-card positive"><div class="kpi-label">Pontuação Máxima (${(state.meta.alert_config.max_total_score ?? 10).toFixed(2)})</div><div class="kpi-value">${d.max_score_students}</div></div>
         <div class="kpi-card"><div class="kpi-label">Pontuação Reduzida</div><div class="kpi-value">${d.reduced_score_students}</div></div>
         <div class="kpi-card"><div class="kpi-label">Ocorrências no Período</div><div class="kpi-value">${d.total_occurrences}</div></div>
         <div class="kpi-card positive"><div class="kpi-label">Anotações Positivas</div><div class="kpi-value">${d.positive_occurrences}</div></div>
@@ -1126,16 +1126,25 @@ async function renderAuditAndAdminPage() {
   ]);
   const cfg = state.meta.alert_config;
   const maxLimit = cfg.max_deduction_limit ?? 2.0;
+  const maxTotal = cfg.max_total_score ?? 10.0;
 
   $("#main-content").innerHTML = `
     <div class="grid-2">
       <div class="card">
-        <div class="card-header"><h3 class="card-title">Teto Máximo de Abatimento e Distribuição das Gravidades</h3></div>
+        <div class="card-header"><h3 class="card-title">Pontuação Máxima Total e Distribuição das Gravidades</h3></div>
         <p style="font-size:13px;color:var(--muted);margin-top:0;">
-          O administrador define o valor máximo de nota abatida por ocorrência e o sistema distribui automaticamente os 5 níveis de gravidade.
+          O administrador define a pontuação máxima total do período e o valor máximo abatido por ocorrência; o sistema distribui automaticamente os 5 níveis de gravidade.
         </p>
-        <label>Valor máximo abatido por ocorrência (teto)</label>
-        <input id="cfg-max-deduct" type="number" step="0.25" min="0.25" max="10" value="${maxLimit}" ${isAdmin ? "" : "disabled"} />
+        <div class="grid-2" style="margin-bottom:0;">
+          <div>
+            <label>Pontuação máxima total do período</label>
+            <input id="cfg-max-total" type="number" step="0.5" min="1" max="1000" value="${maxTotal}" ${isAdmin ? "" : "disabled"} />
+          </div>
+          <div>
+            <label>Valor máximo abatido por ocorrência</label>
+            <input id="cfg-max-deduct" type="number" step="0.25" min="0.25" max="1000" value="${maxLimit}" ${isAdmin ? "" : "disabled"} />
+          </div>
+        </div>
         <div class="table-wrap" style="margin-top:12px;">
           <table>
             <thead><tr><th>Gravidade</th><th>Proporção</th><th>Desconto Gerado</th></tr></thead>
@@ -1256,6 +1265,7 @@ async function renderAuditAndAdminPage() {
           intervencao_max: Number($("#cfg-imax").value),
           coordenacao_below: Number($("#cfg-cbelow").value),
           max_deduction_limit: Number($("#cfg-max-deduct").value),
+          max_total_score: Number($("#cfg-max-total").value),
           auto_deduct_absence_allowed: false,
         }),
       });

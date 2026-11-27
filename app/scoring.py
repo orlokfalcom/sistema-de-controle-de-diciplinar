@@ -115,12 +115,17 @@ def validate_and_resolve_delta(
     return round(delta, 2)
 
 
-def clamp_score(score: float) -> float:
-    """Garante que a pontuação permaneça estritamente entre 0.00 e 10.00."""
-    return round(max(MIN_SCORE, min(MAX_SCORE, score)), 2)
+def clamp_score(score: float, max_score: float = MAX_SCORE) -> float:
+    """Garante que a pontuação permaneça estritamente entre 0.00 e o teto máximo configurado."""
+    return round(max(MIN_SCORE, min(max_score, score)), 2)
 
 
-def get_or_create_period_score(db: Session, student_id: int, period_id: int) -> StudentPeriodScore:
+def get_or_create_period_score(
+    db: Session,
+    student_id: int,
+    period_id: int,
+    initial_score: float = INITIAL_SCORE,
+) -> StudentPeriodScore:
     record = (
         db.query(StudentPeriodScore)
         .filter(StudentPeriodScore.student_id == student_id, StudentPeriodScore.period_id == period_id)
@@ -130,15 +135,20 @@ def get_or_create_period_score(db: Session, student_id: int, period_id: int) -> 
         record = StudentPeriodScore(
             student_id=student_id,
             period_id=period_id,
-            current_score=INITIAL_SCORE,
+            current_score=round(initial_score, 2),
         )
         db.add(record)
         db.flush()
     return record
 
 
-def recalculate_student_period_score(db: Session, student_id: int, period_id: int) -> float:
-    """Recalcula cronologicamente a pontuação do estudante no período, garantindo piso 0 e teto 10."""
+def recalculate_student_period_score(
+    db: Session,
+    student_id: int,
+    period_id: int,
+    max_score: float = INITIAL_SCORE,
+) -> float:
+    """Recalcula cronologicamente a pontuação do estudante no período, garantindo piso 0 e teto configurável."""
     occurrences = (
         db.query(Occurrence)
         .filter(
@@ -149,17 +159,17 @@ def recalculate_student_period_score(db: Session, student_id: int, period_id: in
         .all()
     )
 
-    running = INITIAL_SCORE
+    running = round(max_score, 2)
     for occ in occurrences:
         if occ.status == "anulada":
             occ.score_before = round(running, 2)
             occ.score_after = round(running, 2)
             continue
         occ.score_before = round(running, 2)
-        running = clamp_score(running + occ.points_delta)
+        running = clamp_score(running + occ.points_delta, max_score=max_score)
         occ.score_after = round(running, 2)
 
-    score_row = get_or_create_period_score(db, student_id, period_id)
+    score_row = get_or_create_period_score(db, student_id, period_id, initial_score=max_score)
     score_row.current_score = round(running, 2)
     db.flush()
     return score_row.current_score
@@ -174,6 +184,7 @@ def classify_alert(score: float, config: Optional[AlertConfig] = None) -> dict:
     interv_min = config.intervencao_min if config else 4.0
     interv_max = config.intervencao_max if config else 5.99
     coord_below = config.coordenacao_below if config else 4.0
+    max_total = config.max_total_score if config else MAX_SCORE
 
     if score < coord_below:
         return {
@@ -205,7 +216,7 @@ def classify_alert(score: float, config: Optional[AlertConfig] = None) -> dict:
         }
     return {
         "level": "regular",
-        "label": "Adequado" if score < 10.0 else "Pontuação máxima",
+        "label": "Adequado" if score < max_total else "Pontuação máxima",
         "color": "success",
         "needs_attention": False,
     }

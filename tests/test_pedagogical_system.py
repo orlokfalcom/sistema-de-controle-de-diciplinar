@@ -326,8 +326,48 @@ class TestPedagogicalSystem(unittest.TestCase):
         )
         self.assertEqual(over.status_code, 400)
 
-        # Restaura teto padrão 2.00
+        # Restaura teto padrão 2.00 e testa pontuação máxima total controlada pelo administrador
+        self._login("coordenacao@escola.edu.br", "Coord@2026")
+        forbidden_total = self.client.put(
+            "/api/alerts/config",
+            json={
+                "preventiva_min": 8.0,
+                "preventiva_max": 9.0,
+                "acompanhamento_min": 6.0,
+                "acompanhamento_max": 7.99,
+                "intervencao_min": 4.0,
+                "intervencao_max": 5.99,
+                "coordenacao_below": 4.0,
+                "max_deduction_limit": 4.0,
+                "max_total_score": 20.0,
+                "auto_deduct_absence_allowed": False,
+            },
+        )
+        self.assertEqual(forbidden_total.status_code, 403)
+
         self._login("admin@escola.edu.br", "Admin@2026")
+        up_total = self.client.put(
+            "/api/alerts/config",
+            json={
+                "preventiva_min": 8.0,
+                "preventiva_max": 9.0,
+                "acompanhamento_min": 6.0,
+                "acompanhamento_max": 7.99,
+                "intervencao_min": 4.0,
+                "intervencao_max": 5.99,
+                "coordenacao_below": 4.0,
+                "max_deduction_limit": 2.0,
+                "max_total_score": 20.0,
+                "auto_deduct_absence_allowed": False,
+            },
+        )
+        self.assertEqual(up_total.status_code, 200, up_total.text)
+        self.assertEqual(up_total.json()["max_total_score"], 20.0)
+
+        mariana_20 = self.client.get("/api/students?q=Mariana").json()[0]
+        self.assertEqual(mariana_20["current_score"], 20.0)
+
+        # Restaura pontuação máxima padrão 10.00
         self.client.put(
             "/api/alerts/config",
             json={
@@ -339,6 +379,7 @@ class TestPedagogicalSystem(unittest.TestCase):
                 "intervencao_max": 5.99,
                 "coordenacao_below": 4.0,
                 "max_deduction_limit": 2.0,
+                "max_total_score": 10.0,
                 "auto_deduct_absence_allowed": False,
             },
         )
